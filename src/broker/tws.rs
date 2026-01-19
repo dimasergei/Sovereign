@@ -41,6 +41,8 @@ pub struct Contract {
     pub primary_exchange: Option<String>,
     pub local_symbol: Option<String>,
     pub con_id: Option<i64>,
+    pub trading_class: Option<String>,
+    pub multiplier: Option<String>,
 }
 
 impl Contract {
@@ -54,6 +56,8 @@ impl Contract {
             primary_exchange: None,
             local_symbol: None,
             con_id: None,
+            trading_class: None,
+            multiplier: None,
         }
     }
 
@@ -76,22 +80,91 @@ impl Contract {
             primary_exchange: None,
             local_symbol: None,
             con_id: None,
+            trading_class: None,
+            multiplier: None,
+        }
+    }
+
+    /// Create a futures contract
+    pub fn futures(symbol: &str, exchange: &str) -> Self {
+        // Some futures need trading_class specified (e.g., SI for silver)
+        let trading_class = match symbol.to_uppercase().as_str() {
+            "SI" => Some("SI".to_string()),  // Silver needs trading class
+            _ => None,
+        };
+
+        Self {
+            symbol: symbol.to_string(),
+            sec_type: "FUT".to_string(),
+            exchange: exchange.to_string(),
+            currency: "USD".to_string(),
+            primary_exchange: None,
+            local_symbol: None,
+            con_id: None,
+            trading_class,
+            multiplier: None,
+        }
+    }
+
+    /// Create a crypto contract (PAXOS exchange)
+    pub fn crypto(symbol: &str) -> Self {
+        // Symbol should be like "BTC" or "ETH"
+        Self {
+            symbol: symbol.to_string(),
+            sec_type: "CRYPTO".to_string(),
+            exchange: "PAXOS".to_string(),
+            currency: "USD".to_string(),
+            primary_exchange: None,
+            local_symbol: None,
+            con_id: None,
+            trading_class: None,
+            multiplier: None,
         }
     }
 
     /// Convert to ibapi Contract
     fn to_ibapi(&self) -> IbContract {
-        if self.sec_type == "CASH" {
-            IbContract::forex(&self.symbol, &self.currency).build()
-        } else {
-            let mut builder = IbContract::stock(&self.symbol);
-            if self.exchange != "SMART" {
-                builder = builder.on_exchange(&self.exchange);
+        match self.sec_type.as_str() {
+            "CASH" => {
+                // Create forex contract manually - ibapi's ForexBuilder has bugs
+                // IBKR expects: symbol=base currency, currency=quote currency, secType=CASH/ForexPair
+                IbContract {
+                    symbol: self.symbol.clone().into(),
+                    security_type: ibapi::contracts::SecurityType::ForexPair,
+                    exchange: self.exchange.clone().into(),
+                    currency: self.currency.clone().into(),
+                    ..Default::default()
+                }
             }
-            if self.currency != "USD" {
-                builder = builder.in_currency(&self.currency);
+            "FUT" => {
+                // For futures, use front month contract
+                let builder = IbContract::futures(&self.symbol)
+                    .front_month()
+                    .on_exchange(&self.exchange);
+                let mut contract = builder.build();
+                // Set trading class if specified (needed for ambiguous contracts like SI)
+                if let Some(ref tc) = self.trading_class {
+                    contract.trading_class = tc.clone();
+                }
+                contract
             }
-            builder.build()
+            "CRYPTO" => {
+                IbContract::crypto(&self.symbol)
+                    .on_exchange(&self.exchange)
+                    .in_currency(&self.currency)
+                    .build()
+            }
+            _ => {
+                // Default to stock
+                let mut builder = IbContract::stock(&self.symbol);
+                if self.exchange != "SMART" {
+                    builder = builder.on_exchange(&self.exchange);
+                }
+                if self.currency != "USD" {
+                    builder = builder.in_currency(&self.currency);
+                }
+                builder.build()
+            }
         }
     }
 }
@@ -346,6 +419,8 @@ impl TwsBroker {
                         primary_exchange: Some(pos.contract.primary_exchange.to_string()),
                         local_symbol: Some(pos.contract.local_symbol.clone()),
                         con_id: Some(pos.contract.contract_id as i64),
+                        trading_class: None,
+                        multiplier: None,
                     };
 
                     positions.push(TwsPosition {
@@ -376,7 +451,7 @@ impl TwsBroker {
         _end_date_time: &str,
         duration: &str,
         bar_size: &str,
-        _what_to_show: &str,
+        what_to_show: &str,
         use_rth: bool,
     ) -> Result<Vec<HistoricalBar>> {
         let guard = self.client.lock().await;
@@ -398,13 +473,16 @@ impl TwsBroker {
             TradingHours::Extended
         };
 
+        // Parse what_to_show string to WhatToShow enum
+        let what_to_show_val = parse_what_to_show(what_to_show);
+
         let historical_data = client
             .historical_data(
                 &ib_contract,
                 None, // end_date (None = now)
                 duration_val,
                 bar_size_val,
-                Some(WhatToShow::Trades),
+                Some(what_to_show_val),
                 trading_hours,
             )
             .await
@@ -530,6 +608,16 @@ impl TwsBroker {
         Contract::forex(pair)
     }
 
+    /// Create a futures contract
+    pub fn make_futures_contract(&self, symbol: &str, exchange: &str) -> Contract {
+        Contract::futures(symbol, exchange)
+    }
+
+    /// Create a crypto contract
+    pub fn make_crypto_contract(&self, symbol: &str) -> Contract {
+        Contract::crypto(symbol)
+    }
+
     /// Get the account ID
     pub fn account_id(&self) -> &str {
         &self.account_id
@@ -586,6 +674,20 @@ fn parse_bar_size(s: &str) -> BarSize {
         BarSize::Sec30
     } else {
         BarSize::Day
+    }
+}
+
+/// Parse what_to_show string to WhatToShow enum
+fn parse_what_to_show(s: &str) -> WhatToShow {
+    match s.to_uppercase().as_str() {
+        "MIDPOINT" => WhatToShow::MidPoint,
+        "BID" => WhatToShow::Bid,
+        "ASK" => WhatToShow::Ask,
+        "BID_ASK" => WhatToShow::BidAsk,
+        "HISTORICAL_VOLATILITY" => WhatToShow::HistoricalVolatility,
+        // AGGTRADES not supported by ibapi crate - crypto will need special handling
+        "AGGTRADES" => WhatToShow::Trades,
+        _ => WhatToShow::Trades,
     }
 }
 

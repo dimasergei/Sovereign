@@ -13,10 +13,13 @@ name = "Sovereign v4"
 log_level = "info"
 
 [broker]
-broker_type = "ibkr"
+type = "ibkr"
+host = "127.0.0.1"
+port = 7497  # TWS paper trading port (use 7496 for live)
+client_id = 1
 
 [ibkr]
-gateway_url = "https://localhost:5000"
+connection_mode = "tws"
 account_id = "DUN286302"
 
 # Alpaca config (kept for reference, not active)
@@ -72,5 +75,18 @@ symbols = [
 
     # === ETFS (15) ===
     "SPY", "QQQ", "IWM", "DIA", "XLF", "XLE", "XLK", "XLV", "XLI", "XLP",
-    "XLY", "XLU", "XLB", "GLD", "TLT"
+    "XLY", "XLU", "XLB", "GLD", "TLT",
+
+    # === FOREX (8) - 24/5 coverage via IDEALPRO ===
+    "EUR.USD", "GBP.USD", "USD.JPY", "AUD.USD", "USD.CAD", "USD.CHF",
+    "EUR.GBP", "EUR.JPY",
+
+    # === INDEX FUTURES - Disabled: ibapi library has issues with front_month() for these ===
+    # "ES", "NQ", "YM",
+
+    # === COMMODITY FUTURES (3) - via COMEX/NYMEX ===
+    "GC", "SI", "CL",
+
+    # === CRYPTO - Disabled: ibapi doesn't support AGGTRADES what_to_show ===
+    # "BTC", "ETH"
 ]

@@ -28,6 +28,8 @@ pub enum Sector {
     Communications,
     ETF,
     Crypto,
+    Forex,
+    Futures,
     Unknown,
 }
 
@@ -80,6 +82,12 @@ impl Sector {
 
             // Crypto
             s if Universe::is_crypto(s) => Sector::Crypto,
+
+            // Forex pairs
+            s if Universe::is_forex(s) => Sector::Forex,
+
+            // Futures
+            s if Universe::is_futures(s) => Sector::Futures,
 
             _ => Sector::Unknown,
         }
@@ -210,10 +218,49 @@ impl Universe {
 
     /// Check if a symbol is crypto
     pub fn is_crypto(symbol: &str) -> bool {
-        symbol.ends_with("USD")
-            || symbol.ends_with("BTC")
-            || symbol.ends_with("ETH")
-            || matches!(symbol, "BTC" | "ETH" | "XRP" | "DOGE" | "ADA" | "SOL")
+        // Crypto symbols on PAXOS
+        matches!(symbol, "BTC" | "ETH" | "LTC" | "BCH")
+            || symbol.starts_with("BTC/")
+            || symbol.starts_with("ETH/")
+    }
+
+    /// Check if a symbol is forex
+    pub fn is_forex(symbol: &str) -> bool {
+        // Forex pairs (EUR.USD format or EURUSD format)
+        let forex_pairs = [
+            "EUR.USD", "GBP.USD", "USD.JPY", "AUD.USD", "USD.CAD", "USD.CHF",
+            "EUR.GBP", "EUR.JPY", "GBP.JPY", "AUD.JPY", "NZD.USD", "EUR.CHF",
+            "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF",
+            "EURGBP", "EURJPY", "GBPJPY", "AUDJPY", "NZDUSD", "EURCHF",
+        ];
+        forex_pairs.contains(&symbol.to_uppercase().as_str())
+    }
+
+    /// Check if a symbol is futures
+    pub fn is_futures(symbol: &str) -> bool {
+        // Futures contracts
+        let futures = [
+            "ES", "NQ", "YM", "RTY",  // Index futures
+            "GC", "SI", "HG",          // Metals
+            "CL", "NG", "RB", "HO",    // Energy
+            "ZC", "ZS", "ZW",          // Grains
+        ];
+        futures.contains(&symbol.to_uppercase().as_str())
+    }
+
+    /// Get the exchange for a futures symbol
+    pub fn futures_exchange(symbol: &str) -> &'static str {
+        match symbol.to_uppercase().as_str() {
+            // Index futures trade on GLOBEX (CME's electronic platform)
+            "ES" | "NQ" | "YM" | "RTY" => "GLOBEX",
+            // Metals on COMEX
+            "GC" | "SI" | "HG" => "COMEX",
+            // Energy on NYMEX
+            "CL" | "NG" | "RB" | "HO" => "NYMEX",
+            // Grains on CBOT
+            "ZC" | "ZS" | "ZW" => "CBOT",
+            _ => "GLOBEX",
+        }
     }
 
     /// Get the number of symbols in the universe

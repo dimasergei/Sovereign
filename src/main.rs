@@ -664,11 +664,64 @@ fn is_market_open() -> bool {
 }
 
 /// Check if market is open for a given symbol
-/// Crypto trades 24/7, stocks follow US market hours
+/// - Crypto trades 24/7
+/// - Forex trades 24/5 (Sunday 5pm ET to Friday 5pm ET)
+/// - Futures trade nearly 24/5 with brief daily breaks
+/// - Stocks follow US market hours (9:30 AM - 4:00 PM ET)
 fn is_market_open_for_symbol(symbol: &str) -> bool {
-    if crate::universe::Universe::is_crypto(symbol) {
+    use crate::universe::Universe;
+    use chrono::Weekday;
+
+    // Crypto: 24/7
+    if Universe::is_crypto(symbol) {
         return true;
     }
+
+    let now = Utc::now();
+    let weekday = now.weekday();
+
+    // Forex: 24/5 (closed Saturday, opens Sunday 5pm ET = 22:00 UTC)
+    if Universe::is_forex(symbol) {
+        if weekday == Weekday::Sat {
+            return false;
+        }
+        // Sunday: only open after 22:00 UTC (5pm ET)
+        if weekday == Weekday::Sun {
+            let hour = now.hour();
+            return hour >= 22;
+        }
+        // Friday: closes at 22:00 UTC (5pm ET)
+        if weekday == Weekday::Fri {
+            let hour = now.hour();
+            return hour < 22;
+        }
+        return true;
+    }
+
+    // Futures: Nearly 24/5 (CME Globex hours)
+    // Sunday 6pm ET (23:00 UTC) to Friday 5pm ET (22:00 UTC)
+    // Daily maintenance break 5pm-6pm ET (22:00-23:00 UTC)
+    if Universe::is_futures(symbol) {
+        if weekday == Weekday::Sat {
+            return false;
+        }
+        let hour = now.hour();
+        // Daily maintenance break
+        if hour == 22 {
+            return false;
+        }
+        // Sunday: opens at 23:00 UTC
+        if weekday == Weekday::Sun {
+            return hour >= 23;
+        }
+        // Friday: closes at 22:00 UTC
+        if weekday == Weekday::Fri {
+            return hour < 22;
+        }
+        return true;
+    }
+
+    // Stocks/ETFs: US market hours
     is_market_open()
 }
 
@@ -734,6 +787,37 @@ async fn llm_confirms_signal(
             warn!("LLM: Failed to get decision: {} - proceeding with signal", e);
             true // On LLM error, proceed with the original signal
         }
+    }
+}
+
+/// Create the appropriate TWS contract for a symbol based on its type
+fn make_tws_contract(broker: &TwsBroker, symbol: &str) -> crate::broker::tws::Contract {
+    use crate::universe::Universe;
+
+    if Universe::is_crypto(symbol) {
+        broker.make_crypto_contract(symbol)
+    } else if Universe::is_forex(symbol) {
+        broker.make_forex_contract(symbol)
+    } else if Universe::is_futures(symbol) {
+        let exchange = Universe::futures_exchange(symbol);
+        broker.make_futures_contract(symbol, exchange)
+    } else {
+        broker.make_stock_contract(symbol, "SMART", "USD")
+    }
+}
+
+/// Get the appropriate WhatToShow for historical data based on symbol type
+fn what_to_show_for_symbol(symbol: &str) -> &'static str {
+    use crate::universe::Universe;
+
+    if Universe::is_forex(symbol) {
+        "MIDPOINT"
+    } else if Universe::is_crypto(symbol) {
+        "AGGTRADES"  // Crypto requires AGGTRADES
+    } else if Universe::is_futures(symbol) {
+        "TRADES"
+    } else {
+        "TRADES"
     }
 }
 
@@ -991,8 +1075,9 @@ async fn main() -> Result<()> {
         }
         BrokerType::Tws(broker) => {
             for sym in &symbols {
-                let contract = broker.make_stock_contract(sym, "SMART", "USD");
-                match broker.get_historical_bars(&contract, "", "1 Y", "1 day", "TRADES", true).await {
+                let contract = make_tws_contract(&broker, sym);
+                let what_to_show = what_to_show_for_symbol(sym);
+                match broker.get_historical_bars(&contract, "", "1 Y", "1 day", what_to_show, true).await {
                     Ok(bars) => {
                         if let Some(agent) = agents.get_mut(sym) {
                             for bar in &bars {
@@ -2454,14 +2539,21 @@ async fn run_tws_loop(
             }
         }
 
-        // Poll for new data every 60 seconds during market hours
-        if last_data_poll.elapsed().as_secs() >= 60 && is_market_open() {
+        // Poll for new data every 60 seconds
+        // Each symbol is checked for its own market hours (crypto 24/7, forex 24/5, stocks US hours)
+        if last_data_poll.elapsed().as_secs() >= 60 {
             last_data_poll = std::time::Instant::now();
 
             // Get latest bar for each symbol using TWS historical data
             for sym in &symbols {
-                let contract = broker.make_stock_contract(sym, "SMART", "USD");
-                match broker.get_historical_bars(&contract, "", "1 D", "1 day", "MIDPOINT", true).await {
+                // Skip symbols whose market is closed
+                if !is_market_open_for_symbol(sym) {
+                    continue;
+                }
+
+                let contract = make_tws_contract(&broker, sym);
+                let what_to_show = what_to_show_for_symbol(sym);
+                match broker.get_historical_bars(&contract, "", "1 D", "1 day", what_to_show, true).await {
                     Ok(bars) => {
                         if let Some(bar) = bars.last() {
                             bar_count += 1;
@@ -2635,7 +2727,7 @@ async fn execute_tws_signal(
     broker: &TwsBroker,
     telegram_enabled: bool,
 ) {
-    let contract = broker.make_stock_contract(&sig.symbol, "SMART", "USD");
+    let contract = make_tws_contract(broker, &sig.symbol);
     let qty_f64 = qty.to_f64().unwrap_or(0.0);
 
     match sig.signal {
