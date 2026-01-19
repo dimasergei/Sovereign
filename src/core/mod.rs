@@ -33,6 +33,7 @@ pub mod foundation;
 pub mod sharded_memory;
 pub mod streaming;
 pub mod llm;
+pub mod resilience;
 
 // Re-export commonly used types
 pub use agent::{SymbolAgent, AgentSignal, Signal, Side, Position, EntryContext};
@@ -94,4 +95,27 @@ pub use streaming::{
 pub use llm::{
     LlmClient, MarketState as LlmMarketState, TradingDecision,
     Direction as LlmDirection,
+};
+pub use resilience::{
+    TradingState, DegradationLevel, ErrorTracker,
+    CircuitBreaker, CircuitState,
+    BarValidator, BarValidation, BarRejectionReason,
+    ResilienceController,
+    // Resilience features
+    LlmCircuitBreaker, AutoRecovery,
+    AnomalyTracker, AnomalyStats,
+    ExposureMonitor,
+    FailureDatabase, FailureRecord, FailureContext,
+    // Additional features
+    SlippageTracker, FillRecord,
+    GapRiskManager, GapRiskLevel,
+    LiquidityMonitor,
+    DecisionLogger, DecisionRecord,
+    DailyDigest, DailyStats,
+    LlmParseTracker,
+    // Advanced features
+    DataSourceValidator, DataValidationStatus, PriceValidation,
+    LlmFallbackManager, LlmSource,
+    BacktestValidator, DailyBacktestResult, DecisionAnalysis,
+    AutoRuleGenerator, ProposedRule, FailurePattern,
 };

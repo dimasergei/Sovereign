@@ -28,6 +28,7 @@ mod config;
 use crate::core::{SymbolAgent, AgentSignal, Signal, Side, Position, HealthMonitor, ConfidenceCalibrator, Calibrator, TransferManager, MixtureOfExperts, MetaLearner, WeaknessAnalyzer, CausalAnalyzer, WorldModel, CounterfactualAnalyzer, AGIMonitor, RegimePredictor, VectorIndex, IndexType, MemoryConsolidator, TransferabilityPredictor, SelfModificationEngine, Constitution, CodeDeployer, TimeSeriesFoundation, FoundationModelType, FoundationTransfer};
 use crate::core::llm::{LlmClient, MarketState as LlmMarketState, Direction as LlmDirection};
 use crate::core::health::HealthStatus;
+use crate::core::resilience::{ResilienceController, BarValidator, BarValidation};
 use std::sync::Mutex;
 use crate::universe::{Universe, Sector};
 use crate::portfolio::{Portfolio, PortfolioPosition};
@@ -411,11 +412,127 @@ async fn process_telegram_commands(
     selfmod: &Arc<Mutex<SelfModificationEngine>>,
     code_deployer: &Arc<Mutex<CodeDeployer>>,
     causal_analyzer: &Arc<Mutex<CausalAnalyzer>>,
+    resilience: &Arc<Mutex<ResilienceController>>,
 ) {
     let commands = telegram::poll_commands().await;
 
     for cmd in commands {
         match cmd.command.as_str() {
+            // ==================== Kill Switch Commands ====================
+            "/stop" => {
+                let mut ctrl = resilience.lock().unwrap();
+                ctrl.stop("Manual stop via Telegram");
+                drop(ctrl);
+                telegram::send("Trading STOPPED. No new entries. Exits still allowed.\nUse /resume to restart.").await.ok();
+            }
+            "/kill" => {
+                let mut ctrl = resilience.lock().unwrap();
+                ctrl.kill("Manual kill via Telegram");
+                drop(ctrl);
+                telegram::send("Trading KILLED. Closing all positions. System halted.\nUse /resume to restart.").await.ok();
+            }
+            "/resume" => {
+                let mut ctrl = resilience.lock().unwrap();
+                ctrl.resume();
+                drop(ctrl);
+                telegram::send("Trading RESUMED. Normal operation restored.").await.ok();
+            }
+            "/status" => {
+                let ctrl = resilience.lock().unwrap();
+                let status = ctrl.status_summary();
+                drop(ctrl);
+                telegram::send(&format!("System Status:\n{}", status)).await.ok();
+            }
+            "/exposure" => {
+                let ctrl = resilience.lock().unwrap();
+                let exposure = ctrl.exposure_summary();
+                drop(ctrl);
+                telegram::send(&format!("Exposure Report:\n{}", exposure)).await.ok();
+            }
+            "/failures" => {
+                let ctrl = resilience.lock().unwrap();
+                let failures = ctrl.failures_summary(10);
+                drop(ctrl);
+                telegram::send(&format!("Failure Report:\n{}", failures)).await.ok();
+            }
+            "/slippage" => {
+                let ctrl = resilience.lock().unwrap();
+                let slippage = ctrl.slippage_summary();
+                drop(ctrl);
+                telegram::send(&format!("Slippage Report:\n{}", slippage)).await.ok();
+            }
+            "/gaps" => {
+                let ctrl = resilience.lock().unwrap();
+                let gaps = ctrl.gap_summary();
+                drop(ctrl);
+                telegram::send(&format!("Gap Risk Report:\n{}", gaps)).await.ok();
+            }
+            "/liquidity" => {
+                let ctrl = resilience.lock().unwrap();
+                let liquidity = ctrl.liquidity_summary();
+                drop(ctrl);
+                telegram::send(&format!("Liquidity Report:\n{}", liquidity)).await.ok();
+            }
+            "/decisions" => {
+                let ctrl = resilience.lock().unwrap();
+                let decisions = ctrl.decisions_summary(10);
+                drop(ctrl);
+                telegram::send(&format!("Recent Decisions:\n{}", decisions)).await.ok();
+            }
+            "/datacheck" => {
+                let ctrl = resilience.lock().unwrap();
+                let summary = ctrl.data_validation_summary();
+                drop(ctrl);
+                telegram::send(&format!("Data Validation:\n{}", summary)).await.ok();
+            }
+            "/backtest" => {
+                let ctrl = resilience.lock().unwrap();
+                let summary = ctrl.backtest_summary();
+                drop(ctrl);
+                telegram::send(&format!("Backtest Validation:\n{}", summary)).await.ok();
+            }
+            "/approve" => {
+                if let Some(rule_id) = cmd.args.first() {
+                    let mut ctrl = resilience.lock().unwrap();
+                    match ctrl.approve_rule(rule_id) {
+                        Some(proposal) => {
+                            drop(ctrl);
+                            telegram::send(&format!(
+                                "✅ Proposal '{}' approved\n\nPattern: {}\nAction: {}\n\nNote: Manual implementation required for this rule.",
+                                proposal.id,
+                                proposal.pattern_description,
+                                proposal.proposed_action
+                            )).await.ok();
+                        }
+                        None => {
+                            drop(ctrl);
+                            telegram::send(&format!("❌ Rule '{}' not found in pending proposals", rule_id)).await.ok();
+                        }
+                    }
+                } else {
+                    telegram::send("Usage: /approve <rule_id>").await.ok();
+                }
+            }
+            "/reject" => {
+                if let Some(rule_id) = cmd.args.first() {
+                    let mut ctrl = resilience.lock().unwrap();
+                    if ctrl.reject_rule(rule_id) {
+                        drop(ctrl);
+                        telegram::send(&format!("✅ Rule '{}' rejected and removed", rule_id)).await.ok();
+                    } else {
+                        drop(ctrl);
+                        telegram::send(&format!("❌ Rule '{}' not found in pending proposals", rule_id)).await.ok();
+                    }
+                } else {
+                    telegram::send("Usage: /reject <rule_id>").await.ok();
+                }
+            }
+            "/proposals" => {
+                let ctrl = resilience.lock().unwrap();
+                let proposals = ctrl.pending_proposals_summary();
+                drop(ctrl);
+                telegram::send(&format!("Pending Rule Proposals:\n{}", proposals)).await.ok();
+            }
             "/rules" => {
                 let engine = selfmod.lock().unwrap();
                 let rules: Vec<(String, String, String, u32)> = engine
@@ -733,7 +850,17 @@ async fn llm_confirms_signal(
     agent: &SymbolAgent,
     close: Decimal,
     volume: u64,
+    resilience: &Arc<Mutex<ResilienceController>>,
 ) -> bool {
+    // Check if LLM is available (circuit breaker)
+    {
+        let mut ctrl = resilience.lock().unwrap();
+        if !ctrl.llm_available() {
+            info!("LLM: Circuit breaker open - skipping LLM check, proceeding with signal");
+            return true;
+        }
+    }
+
     // Build market state for LLM
     let regime = agent.current_regime();
     let atr = agent.atr().unwrap_or(dec!(0));
@@ -751,9 +878,15 @@ async fn llm_confirms_signal(
         symbol: sig.symbol.clone(),
     };
 
-    // Get LLM decision
+    // Get LLM decision with timeout tracking
     match llm_client.get_decision(&market_state).await {
         Ok(decision) => {
+            // Record success
+            {
+                let mut ctrl = resilience.lock().unwrap();
+                ctrl.record_llm_success();
+            }
+
             info!("LLM: {} {} (confidence: {:.0}%, kelly: {:.0}%)",
                 decision.direction,
                 sig.symbol,
@@ -784,6 +917,16 @@ async fn llm_confirms_signal(
             llm_agrees
         }
         Err(e) => {
+            // Record failure
+            let error_msg = format!("{}", e);
+            {
+                let mut ctrl = resilience.lock().unwrap();
+                let disabled = ctrl.record_llm_failure(&error_msg);
+                if disabled {
+                    warn!("LLM: Circuit breaker OPENED after failure: {}", e);
+                }
+            }
+
             warn!("LLM: Failed to get decision: {} - proceeding with signal", e);
             true // On LLM error, proceed with the original signal
         }
@@ -1380,6 +1523,13 @@ async fn main() -> Result<()> {
     let mut last_tickle = std::time::Instant::now();
     let mut alert_manager = AlertManager::new();
 
+    // Initialize resilience controller for kill switch and degradation
+    let resilience = Arc::new(Mutex::new(ResilienceController::new()));
+    info!("Resilience: Controller initialized (HEALTHY, RUNNING)");
+
+    // Initialize bar validator for data quality
+    let mut bar_validator = BarValidator::new();
+
     // Counters
     let mut tick_count = 0u64;
     let mut bar_count = 0u64;
@@ -1419,6 +1569,8 @@ async fn main() -> Result<()> {
                 &code_deployer,
                 &foundation,
                 &llm_client,
+                &resilience,
+                &mut bar_validator,
             ).await
         }
         BrokerType::Ibkr(broker) => {
@@ -1446,6 +1598,8 @@ async fn main() -> Result<()> {
                 &code_deployer,
                 &foundation,
                 &llm_client,
+                &resilience,
+                &mut bar_validator,
             ).await
         }
         BrokerType::Tws(broker) => {
@@ -1472,6 +1626,8 @@ async fn main() -> Result<()> {
                 &code_deployer,
                 &foundation,
                 &llm_client,
+                &resilience,
+                &mut bar_validator,
             ).await
         }
     }
@@ -1601,6 +1757,8 @@ async fn run_alpaca_loop(
     code_deployer: &Arc<Mutex<CodeDeployer>>,
     foundation: &Arc<Mutex<TimeSeriesFoundation>>,
     llm_client: &LlmClient,
+    resilience: &Arc<Mutex<ResilienceController>>,
+    bar_validator: &mut BarValidator,
 ) -> Result<()> {
     let (tx, mut rx) = mpsc::channel::<AlpacaMessage>(100);
 
@@ -1637,7 +1795,7 @@ async fn run_alpaca_loop(
 
             // Poll for Telegram commands
             if telegram_enabled {
-                process_telegram_commands(selfmod, code_deployer, causal_analyzer).await;
+                process_telegram_commands(selfmod, code_deployer, causal_analyzer, resilience).await;
             }
 
             match health.check() {
@@ -1689,6 +1847,8 @@ async fn run_alpaca_loop(
                             &broker,
                             telegram_enabled,
                             llm_client,
+                            resilience,
+                            bar_validator,
                         ).await;
                     }
                     AlpacaMessage::Error(err) => {
@@ -1867,6 +2027,8 @@ async fn run_ibkr_loop(
     code_deployer: &Arc<Mutex<CodeDeployer>>,
     foundation: &Arc<Mutex<TimeSeriesFoundation>>,
     llm_client: &LlmClient,
+    resilience: &Arc<Mutex<ResilienceController>>,
+    bar_validator: &mut BarValidator,
 ) -> Result<()> {
     let symbols: Vec<String> = cfg.universe.symbols.clone();
     let mut last_health_check = std::time::Instant::now();
@@ -1894,7 +2056,7 @@ async fn run_ibkr_loop(
 
             // Poll for Telegram commands
             if telegram_enabled {
-                process_telegram_commands(selfmod, code_deployer, causal_analyzer).await;
+                process_telegram_commands(selfmod, code_deployer, causal_analyzer, resilience).await;
             }
 
             match health.check() {
@@ -1938,6 +2100,8 @@ async fn run_ibkr_loop(
                                 &broker,
                                 telegram_enabled,
                                 llm_client,
+                                resilience,
+                                bar_validator,
                             ).await;
                         }
                     }
@@ -2079,6 +2243,25 @@ async fn run_ibkr_loop(
             }
         }
 
+        // Periodic resilience checks (every loop iteration)
+        {
+            let mut ctrl = resilience.lock().unwrap();
+            // Update equity for anomaly tracking
+            let equity = portfolio.equity().to_f64().unwrap_or(0.0);
+            ctrl.update_equity(equity);
+
+            // Run periodic checks and get any alerts
+            let alerts = ctrl.periodic_check();
+            drop(ctrl);
+
+            // Send alerts via Telegram
+            if telegram_enabled {
+                for alert in alerts {
+                    let _ = telegram::send(&alert).await;
+                }
+            }
+        }
+
         // Small sleep to prevent busy loop
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
     }
@@ -2098,10 +2281,20 @@ async fn process_bar_signal(
     broker: &AlpacaBroker,
     telegram_enabled: bool,
     llm_client: &LlmClient,
+    resilience: &Arc<Mutex<ResilienceController>>,
+    bar_validator: &mut BarValidator,
 ) {
     info!("{}", SEP);
     info!("BAR #{}: {} | O={} H={} L={} C={} V={}",
         bar_count, symbol, open, high, low, close, volume);
+
+    // Validate bar data before processing
+    let validation = bar_validator.validate(symbol, open, high, low, close, volume as i64, Some(Utc::now()));
+    if let BarValidation::Rejected(reason) = validation {
+        warn!("BAR REJECTED: {} - {:?}", symbol, reason);
+        info!("{}", SEP);
+        return;
+    }
 
     if let Some(agent) = agents.get_mut(symbol) {
         let signal = agent.process_bar(Utc::now(), open, high, low, close, volume);
@@ -2128,16 +2321,40 @@ async fn process_bar_signal(
                 info!("Reason: {}", sig.reason);
                 info!("{}", SEP);
 
+                // Check resilience state before entry signals
+                let resilience_allows = {
+                    let ctrl = resilience.lock().unwrap();
+                    if matches!(sig.signal, Signal::Buy | Signal::Short) {
+                        ctrl.can_enter()
+                    } else {
+                        true // Always allow exit signals
+                    }
+                };
+
+                if !resilience_allows {
+                    let ctrl = resilience.lock().unwrap();
+                    info!("Signal: {} {} blocked by resilience ({:?})",
+                        sig.signal, sig.symbol, ctrl.trading_state);
+                    info!("{}", SEP);
+                    return;
+                }
+
                 // Consult LLM for second opinion on entry signals (Buy/Short)
                 let should_execute = if matches!(sig.signal, Signal::Buy | Signal::Short) {
-                    llm_confirms_signal(llm_client, &sig, agent, close, volume).await
+                    llm_confirms_signal(llm_client, &sig, agent, close, volume, resilience).await
                 } else {
                     true // Always execute exit signals (Sell/Cover)
                 };
 
                 if should_execute {
+                    // Apply degradation level position sizing
+                    let size_mult = {
+                        let ctrl = resilience.lock().unwrap();
+                        ctrl.position_size_multiplier()
+                    };
                     // LOSSLESS: Position size derived from support distance (or ATR fallback)
-                    let qty = portfolio.calculate_position_size(sig.price, sig.support, agent.atr());
+                    let base_qty = portfolio.calculate_position_size(sig.price, sig.support, agent.atr());
+                    let qty = base_qty * Decimal::from_f64(size_mult).unwrap_or(Decimal::ONE);
                     execute_alpaca_signal(&sig, qty, agent, portfolio, broker, telegram_enabled).await;
                 } else {
                     info!("Signal: {} {} skipped - LLM disagreed", sig.signal, sig.symbol);
@@ -2167,18 +2384,27 @@ async fn process_bar_signal_ibkr(
     broker: &IbkrBroker,
     telegram_enabled: bool,
     llm_client: &LlmClient,
+    resilience: &Arc<Mutex<ResilienceController>>,
+    bar_validator: &mut BarValidator,
 ) {
-    let open = Decimal::from_f64(open).unwrap_or(dec!(0));
-    let high = Decimal::from_f64(high).unwrap_or(dec!(0));
-    let low = Decimal::from_f64(low).unwrap_or(dec!(0));
+    let open_dec = Decimal::from_f64(open).unwrap_or(dec!(0));
+    let high_dec = Decimal::from_f64(high).unwrap_or(dec!(0));
+    let low_dec = Decimal::from_f64(low).unwrap_or(dec!(0));
     let close_dec = Decimal::from_f64(close).unwrap_or(dec!(0));
+
+    // Validate bar data before processing
+    let validation = bar_validator.validate(symbol, open_dec, high_dec, low_dec, close_dec, volume as i64, Some(Utc::now()));
+    if let BarValidation::Rejected(reason) = validation {
+        warn!("BAR REJECTED: {} - {:?}", symbol, reason);
+        return;
+    }
 
     info!("{}", SEP);
     info!("BAR #{}: {} | O={} H={} L={} C={} V={}",
-        bar_count, symbol, open, high, low, close_dec, volume);
+        bar_count, symbol, open_dec, high_dec, low_dec, close_dec, volume);
 
     if let Some(agent) = agents.get_mut(symbol) {
-        let signal = agent.process_bar(Utc::now(), open, high, low, close_dec, volume);
+        let signal = agent.process_bar(Utc::now(), open_dec, high_dec, low_dec, close_dec, volume);
 
         if let (Some(support), Some(resistance)) = (agent.support(), agent.resistance()) {
             info!("S/R: Support={:.2} | Resistance={:.2}", support, resistance);
@@ -2202,16 +2428,40 @@ async fn process_bar_signal_ibkr(
                 info!("Reason: {}", sig.reason);
                 info!("{}", SEP);
 
+                // Check resilience state before entry signals
+                let resilience_allows = {
+                    let ctrl = resilience.lock().unwrap();
+                    if matches!(sig.signal, Signal::Buy | Signal::Short) {
+                        ctrl.can_enter()
+                    } else {
+                        true // Always allow exit signals
+                    }
+                };
+
+                if !resilience_allows {
+                    let ctrl = resilience.lock().unwrap();
+                    info!("Signal: {} {} blocked by resilience ({:?})",
+                        sig.signal, sig.symbol, ctrl.trading_state);
+                    info!("{}", SEP);
+                    return;
+                }
+
                 // Consult LLM for second opinion on entry signals (Buy/Short)
                 let should_execute = if matches!(sig.signal, Signal::Buy | Signal::Short) {
-                    llm_confirms_signal(llm_client, &sig, agent, close_dec, volume).await
+                    llm_confirms_signal(llm_client, &sig, agent, close_dec, volume, resilience).await
                 } else {
                     true // Always execute exit signals (Sell/Cover)
                 };
 
                 if should_execute {
+                    // Apply degradation level position sizing
+                    let size_mult = {
+                        let ctrl = resilience.lock().unwrap();
+                        ctrl.position_size_multiplier()
+                    };
                     // LOSSLESS: Position size derived from support distance (or ATR fallback)
-                    let qty = portfolio.calculate_position_size(sig.price, sig.support, agent.atr());
+                    let base_qty = portfolio.calculate_position_size(sig.price, sig.support, agent.atr());
+                    let qty = base_qty * Decimal::from_f64(size_mult).unwrap_or(Decimal::ONE);
                     execute_ibkr_signal(&sig, qty, agent, portfolio, broker, telegram_enabled).await;
                 } else {
                     info!("Signal: {} {} skipped - LLM disagreed", sig.signal, sig.symbol);
@@ -2502,6 +2752,8 @@ async fn run_tws_loop(
     code_deployer: &Arc<Mutex<CodeDeployer>>,
     foundation: &Arc<Mutex<TimeSeriesFoundation>>,
     llm_client: &LlmClient,
+    resilience: &Arc<Mutex<ResilienceController>>,
+    bar_validator: &mut BarValidator,
 ) -> Result<()> {
     let symbols: Vec<String> = cfg.universe.symbols.clone();
     let mut last_health_check = std::time::Instant::now();
@@ -2521,7 +2773,7 @@ async fn run_tws_loop(
 
             // Poll for Telegram commands
             if telegram_enabled {
-                process_telegram_commands(selfmod, code_deployer, causal_analyzer).await;
+                process_telegram_commands(selfmod, code_deployer, causal_analyzer, resilience).await;
             }
 
             match health.check() {
@@ -2573,6 +2825,8 @@ async fn run_tws_loop(
                                 &broker,
                                 telegram_enabled,
                                 llm_client,
+                                resilience,
+                                bar_validator,
                             ).await;
                         }
                     }
@@ -2640,6 +2894,25 @@ async fn run_tws_loop(
             }
         }
 
+        // Periodic resilience checks (every loop iteration)
+        {
+            let mut ctrl = resilience.lock().unwrap();
+            // Update equity for anomaly tracking
+            let equity = portfolio.equity().to_f64().unwrap_or(0.0);
+            ctrl.update_equity(equity);
+
+            // Run periodic checks and get any alerts
+            let alerts = ctrl.periodic_check();
+            drop(ctrl);
+
+            // Send alerts via Telegram
+            if telegram_enabled {
+                for alert in alerts {
+                    let _ = telegram::send(&alert).await;
+                }
+            }
+        }
+
         // Small sleep to prevent busy loop
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
     }
@@ -2659,18 +2932,27 @@ async fn process_bar_signal_tws(
     broker: &TwsBroker,
     telegram_enabled: bool,
     llm_client: &LlmClient,
+    resilience: &Arc<Mutex<ResilienceController>>,
+    bar_validator: &mut BarValidator,
 ) {
-    let open = Decimal::from_f64(open).unwrap_or(dec!(0));
-    let high = Decimal::from_f64(high).unwrap_or(dec!(0));
-    let low = Decimal::from_f64(low).unwrap_or(dec!(0));
+    let open_dec = Decimal::from_f64(open).unwrap_or(dec!(0));
+    let high_dec = Decimal::from_f64(high).unwrap_or(dec!(0));
+    let low_dec = Decimal::from_f64(low).unwrap_or(dec!(0));
     let close_dec = Decimal::from_f64(close).unwrap_or(dec!(0));
+
+    // Validate bar data before processing
+    let validation = bar_validator.validate(symbol, open_dec, high_dec, low_dec, close_dec, volume as i64, Some(Utc::now()));
+    if let BarValidation::Rejected(reason) = validation {
+        warn!("BAR REJECTED: {} - {:?}", symbol, reason);
+        return;
+    }
 
     info!("{}", SEP);
     info!("BAR #{}: {} | O={} H={} L={} C={} V={}",
-        bar_count, symbol, open, high, low, close_dec, volume);
+        bar_count, symbol, open_dec, high_dec, low_dec, close_dec, volume);
 
     if let Some(agent) = agents.get_mut(symbol) {
-        let signal = agent.process_bar(Utc::now(), open, high, low, close_dec, volume);
+        let signal = agent.process_bar(Utc::now(), open_dec, high_dec, low_dec, close_dec, volume);
 
         if let (Some(support), Some(resistance)) = (agent.support(), agent.resistance()) {
             info!("S/R: Support={:.2} | Resistance={:.2}", support, resistance);
@@ -2694,15 +2976,39 @@ async fn process_bar_signal_tws(
                 info!("Reason: {}", sig.reason);
                 info!("{}", SEP);
 
+                // Check resilience state before entry signals
+                let resilience_allows = {
+                    let ctrl = resilience.lock().unwrap();
+                    if matches!(sig.signal, Signal::Buy | Signal::Short) {
+                        ctrl.can_enter()
+                    } else {
+                        true // Always allow exit signals
+                    }
+                };
+
+                if !resilience_allows {
+                    let ctrl = resilience.lock().unwrap();
+                    info!("Signal: {} {} blocked by resilience ({:?})",
+                        sig.signal, sig.symbol, ctrl.trading_state);
+                    info!("{}", SEP);
+                    return;
+                }
+
                 // Consult LLM for second opinion on entry signals (Buy/Short)
                 let should_execute = if matches!(sig.signal, Signal::Buy | Signal::Short) {
-                    llm_confirms_signal(llm_client, &sig, agent, close_dec, volume).await
+                    llm_confirms_signal(llm_client, &sig, agent, close_dec, volume, resilience).await
                 } else {
                     true // Always execute exit signals (Sell/Cover)
                 };
 
                 if should_execute {
-                    let qty = portfolio.calculate_position_size(sig.price, sig.support, agent.atr());
+                    // Apply degradation level position sizing
+                    let size_mult = {
+                        let ctrl = resilience.lock().unwrap();
+                        ctrl.position_size_multiplier()
+                    };
+                    let base_qty = portfolio.calculate_position_size(sig.price, sig.support, agent.atr());
+                    let qty = base_qty * Decimal::from_f64(size_mult).unwrap_or(Decimal::ONE);
                     execute_tws_signal(&sig, qty, agent, portfolio, broker, telegram_enabled).await;
                 } else {
                     info!("Signal: {} {} skipped - LLM disagreed", sig.signal, sig.symbol);
