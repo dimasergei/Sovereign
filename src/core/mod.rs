@@ -32,6 +32,7 @@ pub mod codegen;
 pub mod foundation;
 pub mod sharded_memory;
 pub mod streaming;
+pub mod llm;
 
 // Re-export commonly used types
 pub use agent::{SymbolAgent, AgentSignal, Signal, Side, Position, EntryContext};
@@ -89,4 +90,8 @@ pub use streaming::{
     StreamingCoordinator, StreamingStats,
     TradeContext as StreamingTradeContext, TradeOutcome as StreamingTradeOutcome,
     Direction as StreamingDirection, PriceData, SignalData, ExitReason,
+};
+pub use llm::{
+    LlmClient, MarketState as LlmMarketState, TradingDecision,
+    Direction as LlmDirection,
 };

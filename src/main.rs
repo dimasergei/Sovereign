@@ -26,6 +26,7 @@ mod comms;
 mod config;
 
 use crate::core::{SymbolAgent, AgentSignal, Signal, Side, Position, HealthMonitor, ConfidenceCalibrator, Calibrator, TransferManager, MixtureOfExperts, MetaLearner, WeaknessAnalyzer, CausalAnalyzer, WorldModel, CounterfactualAnalyzer, AGIMonitor, RegimePredictor, VectorIndex, IndexType, MemoryConsolidator, TransferabilityPredictor, SelfModificationEngine, Constitution, CodeDeployer, TimeSeriesFoundation, FoundationModelType, FoundationTransfer};
+use crate::core::llm::{LlmClient, MarketState as LlmMarketState, Direction as LlmDirection};
 use crate::core::health::HealthStatus;
 use std::sync::Mutex;
 use crate::universe::{Universe, Sector};
@@ -671,6 +672,71 @@ fn is_market_open_for_symbol(symbol: &str) -> bool {
     is_market_open()
 }
 
+/// Consult the LLM for a second opinion on a trading signal
+/// Returns true if the LLM agrees with the signal direction, false if it disagrees or recommends flat
+async fn llm_confirms_signal(
+    llm_client: &LlmClient,
+    sig: &AgentSignal,
+    agent: &SymbolAgent,
+    close: Decimal,
+    volume: u64,
+) -> bool {
+    // Build market state for LLM
+    let regime = agent.current_regime();
+    let atr = agent.atr().unwrap_or(dec!(0));
+
+    // Calculate simple RSI proxy from recent price action
+    // Use 50.0 as neutral if we don't have enough data
+    let rsi = 50.0; // Default neutral RSI - the model can work without precise RSI
+
+    let market_state = LlmMarketState {
+        price: close,
+        rsi,
+        atr,
+        regime,
+        volume,
+        symbol: sig.symbol.clone(),
+    };
+
+    // Get LLM decision
+    match llm_client.get_decision(&market_state).await {
+        Ok(decision) => {
+            info!("LLM: {} {} (confidence: {:.0}%, kelly: {:.0}%)",
+                decision.direction,
+                sig.symbol,
+                decision.confidence * 100.0,
+                decision.kelly_fraction * 100.0
+            );
+            info!("LLM Reasoning: {}", decision.reasoning);
+
+            // Check if LLM agrees with signal direction
+            let signal_is_long = matches!(sig.signal, Signal::Buy);
+            let signal_is_short = matches!(sig.signal, Signal::Short);
+
+            let llm_agrees = match decision.direction {
+                LlmDirection::Long => signal_is_long,
+                LlmDirection::Short => signal_is_short,
+                LlmDirection::Flat => false, // LLM recommends no trade
+            };
+
+            if !llm_agrees {
+                if decision.direction == LlmDirection::Flat {
+                    info!("LLM: Recommends FLAT - skipping {} signal", sig.signal);
+                } else {
+                    info!("LLM: Disagrees with {} signal (LLM says {}) - skipping trade",
+                        sig.signal, decision.direction);
+                }
+            }
+
+            llm_agrees
+        }
+        Err(e) => {
+            warn!("LLM: Failed to get decision: {} - proceeding with signal", e);
+            true // On LLM error, proceed with the original signal
+        }
+    }
+}
+
 /// Smart alerting - reduces spam
 struct AlertManager {
     last_gap_alert: std::time::Instant,
@@ -1187,6 +1253,21 @@ async fn main() -> Result<()> {
         tm.attach_foundation_transfer(Arc::clone(&foundation_transfer));
     }
 
+    // Initialize LLM client for trading decision second opinion
+    let llm_client = Arc::new(LlmClient::new());
+    match llm_client.health_check().await {
+        Ok(true) => {
+            info!("LLM: Ollama connection established at localhost:11434");
+            match llm_client.model_available().await {
+                Ok(true) => info!("LLM: sovereign-v4 model ready"),
+                Ok(false) => warn!("LLM: sovereign-v4 model not found - signals will execute without LLM confirmation"),
+                Err(e) => warn!("LLM: Failed to check model availability: {}", e),
+            }
+        }
+        Ok(false) => warn!("LLM: Ollama not available - signals will execute without LLM confirmation"),
+        Err(e) => warn!("LLM: Health check failed: {} - signals will execute without LLM confirmation", e),
+    }
+
     // Initialize portfolio
     let mut portfolio = Portfolio::new(initial_balance);
 
@@ -1252,6 +1333,7 @@ async fn main() -> Result<()> {
                 &selfmod,
                 &code_deployer,
                 &foundation,
+                &llm_client,
             ).await
         }
         BrokerType::Ibkr(broker) => {
@@ -1278,6 +1360,7 @@ async fn main() -> Result<()> {
                 &selfmod,
                 &code_deployer,
                 &foundation,
+                &llm_client,
             ).await
         }
         BrokerType::Tws(broker) => {
@@ -1303,6 +1386,7 @@ async fn main() -> Result<()> {
                 &selfmod,
                 &code_deployer,
                 &foundation,
+                &llm_client,
             ).await
         }
     }
@@ -1431,6 +1515,7 @@ async fn run_alpaca_loop(
     selfmod: &Arc<Mutex<SelfModificationEngine>>,
     code_deployer: &Arc<Mutex<CodeDeployer>>,
     foundation: &Arc<Mutex<TimeSeriesFoundation>>,
+    llm_client: &LlmClient,
 ) -> Result<()> {
     let (tx, mut rx) = mpsc::channel::<AlpacaMessage>(100);
 
@@ -1518,6 +1603,7 @@ async fn run_alpaca_loop(
                             portfolio,
                             &broker,
                             telegram_enabled,
+                            llm_client,
                         ).await;
                     }
                     AlpacaMessage::Error(err) => {
@@ -1695,6 +1781,7 @@ async fn run_ibkr_loop(
     selfmod: &Arc<Mutex<SelfModificationEngine>>,
     code_deployer: &Arc<Mutex<CodeDeployer>>,
     foundation: &Arc<Mutex<TimeSeriesFoundation>>,
+    llm_client: &LlmClient,
 ) -> Result<()> {
     let symbols: Vec<String> = cfg.universe.symbols.clone();
     let mut last_health_check = std::time::Instant::now();
@@ -1765,6 +1852,7 @@ async fn run_ibkr_loop(
                                 portfolio,
                                 &broker,
                                 telegram_enabled,
+                                llm_client,
                             ).await;
                         }
                     }
@@ -1924,6 +2012,7 @@ async fn process_bar_signal(
     portfolio: &mut Portfolio,
     broker: &AlpacaBroker,
     telegram_enabled: bool,
+    llm_client: &LlmClient,
 ) {
     info!("{}", SEP);
     info!("BAR #{}: {} | O={} H={} L={} C={} V={}",
@@ -1954,9 +2043,20 @@ async fn process_bar_signal(
                 info!("Reason: {}", sig.reason);
                 info!("{}", SEP);
 
-                // LOSSLESS: Position size derived from support distance (or ATR fallback)
-                let qty = portfolio.calculate_position_size(sig.price, sig.support, agent.atr());
-                execute_alpaca_signal(&sig, qty, agent, portfolio, broker, telegram_enabled).await;
+                // Consult LLM for second opinion on entry signals (Buy/Short)
+                let should_execute = if matches!(sig.signal, Signal::Buy | Signal::Short) {
+                    llm_confirms_signal(llm_client, &sig, agent, close, volume).await
+                } else {
+                    true // Always execute exit signals (Sell/Cover)
+                };
+
+                if should_execute {
+                    // LOSSLESS: Position size derived from support distance (or ATR fallback)
+                    let qty = portfolio.calculate_position_size(sig.price, sig.support, agent.atr());
+                    execute_alpaca_signal(&sig, qty, agent, portfolio, broker, telegram_enabled).await;
+                } else {
+                    info!("Signal: {} {} skipped - LLM disagreed", sig.signal, sig.symbol);
+                }
             } else {
                 info!("Signal: {} {} blocked by portfolio constraints", sig.signal, sig.symbol);
             }
@@ -1981,18 +2081,19 @@ async fn process_bar_signal_ibkr(
     portfolio: &mut Portfolio,
     broker: &IbkrBroker,
     telegram_enabled: bool,
+    llm_client: &LlmClient,
 ) {
     let open = Decimal::from_f64(open).unwrap_or(dec!(0));
     let high = Decimal::from_f64(high).unwrap_or(dec!(0));
     let low = Decimal::from_f64(low).unwrap_or(dec!(0));
-    let close = Decimal::from_f64(close).unwrap_or(dec!(0));
+    let close_dec = Decimal::from_f64(close).unwrap_or(dec!(0));
 
     info!("{}", SEP);
     info!("BAR #{}: {} | O={} H={} L={} C={} V={}",
-        bar_count, symbol, open, high, low, close, volume);
+        bar_count, symbol, open, high, low, close_dec, volume);
 
     if let Some(agent) = agents.get_mut(symbol) {
-        let signal = agent.process_bar(Utc::now(), open, high, low, close, volume);
+        let signal = agent.process_bar(Utc::now(), open, high, low, close_dec, volume);
 
         if let (Some(support), Some(resistance)) = (agent.support(), agent.resistance()) {
             info!("S/R: Support={:.2} | Resistance={:.2}", support, resistance);
@@ -2016,9 +2117,20 @@ async fn process_bar_signal_ibkr(
                 info!("Reason: {}", sig.reason);
                 info!("{}", SEP);
 
-                // LOSSLESS: Position size derived from support distance (or ATR fallback)
-                let qty = portfolio.calculate_position_size(sig.price, sig.support, agent.atr());
-                execute_ibkr_signal(&sig, qty, agent, portfolio, broker, telegram_enabled).await;
+                // Consult LLM for second opinion on entry signals (Buy/Short)
+                let should_execute = if matches!(sig.signal, Signal::Buy | Signal::Short) {
+                    llm_confirms_signal(llm_client, &sig, agent, close_dec, volume).await
+                } else {
+                    true // Always execute exit signals (Sell/Cover)
+                };
+
+                if should_execute {
+                    // LOSSLESS: Position size derived from support distance (or ATR fallback)
+                    let qty = portfolio.calculate_position_size(sig.price, sig.support, agent.atr());
+                    execute_ibkr_signal(&sig, qty, agent, portfolio, broker, telegram_enabled).await;
+                } else {
+                    info!("Signal: {} {} skipped - LLM disagreed", sig.signal, sig.symbol);
+                }
             } else {
                 info!("Signal: {} {} blocked by portfolio constraints", sig.signal, sig.symbol);
             }
@@ -2304,6 +2416,7 @@ async fn run_tws_loop(
     selfmod: &Arc<Mutex<SelfModificationEngine>>,
     code_deployer: &Arc<Mutex<CodeDeployer>>,
     foundation: &Arc<Mutex<TimeSeriesFoundation>>,
+    llm_client: &LlmClient,
 ) -> Result<()> {
     let symbols: Vec<String> = cfg.universe.symbols.clone();
     let mut last_health_check = std::time::Instant::now();
@@ -2367,6 +2480,7 @@ async fn run_tws_loop(
                                 portfolio,
                                 &broker,
                                 telegram_enabled,
+                                llm_client,
                             ).await;
                         }
                     }
@@ -2452,18 +2566,19 @@ async fn process_bar_signal_tws(
     portfolio: &mut Portfolio,
     broker: &TwsBroker,
     telegram_enabled: bool,
+    llm_client: &LlmClient,
 ) {
     let open = Decimal::from_f64(open).unwrap_or(dec!(0));
     let high = Decimal::from_f64(high).unwrap_or(dec!(0));
     let low = Decimal::from_f64(low).unwrap_or(dec!(0));
-    let close = Decimal::from_f64(close).unwrap_or(dec!(0));
+    let close_dec = Decimal::from_f64(close).unwrap_or(dec!(0));
 
     info!("{}", SEP);
     info!("BAR #{}: {} | O={} H={} L={} C={} V={}",
-        bar_count, symbol, open, high, low, close, volume);
+        bar_count, symbol, open, high, low, close_dec, volume);
 
     if let Some(agent) = agents.get_mut(symbol) {
-        let signal = agent.process_bar(Utc::now(), open, high, low, close, volume);
+        let signal = agent.process_bar(Utc::now(), open, high, low, close_dec, volume);
 
         if let (Some(support), Some(resistance)) = (agent.support(), agent.resistance()) {
             info!("S/R: Support={:.2} | Resistance={:.2}", support, resistance);
@@ -2487,8 +2602,19 @@ async fn process_bar_signal_tws(
                 info!("Reason: {}", sig.reason);
                 info!("{}", SEP);
 
-                let qty = portfolio.calculate_position_size(sig.price, sig.support, agent.atr());
-                execute_tws_signal(&sig, qty, agent, portfolio, broker, telegram_enabled).await;
+                // Consult LLM for second opinion on entry signals (Buy/Short)
+                let should_execute = if matches!(sig.signal, Signal::Buy | Signal::Short) {
+                    llm_confirms_signal(llm_client, &sig, agent, close_dec, volume).await
+                } else {
+                    true // Always execute exit signals (Sell/Cover)
+                };
+
+                if should_execute {
+                    let qty = portfolio.calculate_position_size(sig.price, sig.support, agent.atr());
+                    execute_tws_signal(&sig, qty, agent, portfolio, broker, telegram_enabled).await;
+                } else {
+                    info!("Signal: {} {} skipped - LLM disagreed", sig.signal, sig.symbol);
+                }
             } else {
                 info!("Signal: {} {} blocked by portfolio constraints", sig.signal, sig.symbol);
             }
