@@ -20,7 +20,7 @@ initial = 1000000
 currency = "CAD"
 
 [universe]
-symbols = ["XAUUSD", "GLD", "SLV", "USO", "SPY", "QQQ"]
+symbols = ["GLD", "SLV", "USO", "SPY", "QQQ"]
 
 [risk]
 max_position_pct = 0.5
