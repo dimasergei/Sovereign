@@ -282,9 +282,6 @@ impl ICTExecutor {
         // Daily reset check
         self.check_daily_reset(current_time);
 
-        // Periodic state save check
-        self.maybe_save_state();
-
         // Skip if already in a trade for this symbol
         if self.has_active_trade(symbol) {
             debug!("{} has active trade, skipping", symbol);
@@ -305,8 +302,14 @@ impl ICTExecutor {
             }
         };
 
-        // Generate ICT signal
-        let signal = match strategy.generate_signal(candles, current_time) {
+        // Generate ICT signal (also updates swing points and liquidity levels)
+        let signal = strategy.generate_signal(candles, current_time);
+
+        // Save state after signal generation (swing points now populated)
+        self.maybe_save_state();
+
+        // Return early if no signal
+        let signal = match signal {
             Some(s) => s,
             None => return Ok(None),
         };

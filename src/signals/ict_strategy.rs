@@ -105,15 +105,15 @@ impl ICTStrategy {
         // Step 4: Mark Asian range if needed
         self.update_asian_range(candles, current_time);
 
-        // Step 5: Validate Asian range (clone to avoid borrow issues)
+        // Step 5: Update liquidity levels (always, for state tracking)
+        self.update_liquidity_levels(candles);
+
+        // Step 6: Validate Asian range (clone to avoid borrow issues)
         let asian_range = self.state.asian_range.clone()?;
         if !asian_range.valid {
             debug!("Asian range invalid");
             return None;
         }
-
-        // Step 6: Update liquidity levels
-        self.update_liquidity_levels(candles);
 
         // Step 7: Detect liquidity sweep
         let sweep = self.detect_liquidity_sweep(candles)?;
