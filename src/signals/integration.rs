@@ -219,6 +219,13 @@ impl ICTExecutor {
         }
     }
 
+    /// Force save state immediately (call after all symbols processed)
+    pub fn force_save_state(&mut self) {
+        if let Err(e) = self.save_state() {
+            error!("Failed to save state: {}", e);
+        }
+    }
+
     /// Enable LLM signal review
     pub fn with_llm(mut self, client: LlmClient) -> Self {
         self.llm_client = Some(client);
@@ -305,10 +312,7 @@ impl ICTExecutor {
         // Generate ICT signal (also updates swing points and liquidity levels)
         let signal = strategy.generate_signal(candles, current_time);
 
-        // Save state after signal generation (swing points now populated)
-        self.maybe_save_state();
-
-        // Return early if no signal
+        // Return early if no signal (state save handled by caller after all symbols processed)
         let signal = match signal {
             Some(s) => s,
             None => return Ok(None),

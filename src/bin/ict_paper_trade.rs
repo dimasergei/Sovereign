@@ -359,6 +359,9 @@ async fn main() -> Result<()> {
                     }
                 }
             }
+
+            // Save state after all symbols processed (hourly interval)
+            executor.maybe_save_state();
         } else {
             // Outside kill zone - just log periodically
             if now.minute() == 0 && now.second() < 60 {
