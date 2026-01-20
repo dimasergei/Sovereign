@@ -1,0 +1,45 @@
+[Unit]
+Description=Sovereign V4 ICT Paper Trading System
+Documentation=https://github.com/sovereign/sovereign-v4
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=trading
+Group=trading
+WorkingDirectory=/opt/sovereign-v4
+ExecStart=/opt/sovereign-v4/target/release/ict_paper_trade --tws --account-id DUN286302
+ExecStop=/bin/kill -SIGTERM $MAINPID
+
+# Auto-restart on crash
+Restart=always
+RestartSec=10
+RestartPreventExitStatus=0
+
+# Watchdog - process must respond within 60s or gets restarted
+WatchdogSec=60
+
+# Resource limits
+LimitNOFILE=65535
+MemoryMax=2G
+CPUQuota=100%
+
+# Environment
+Environment=RUST_LOG=info
+Environment=RUST_BACKTRACE=1
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/sovereign-v4/logs /opt/sovereign-v4/state
+PrivateTmp=true
+
+# Logging to journald
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sovereign-v4
+
+[Install]
+WantedBy=multi-user.target
