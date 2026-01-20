@@ -18,6 +18,7 @@ use std::sync::Arc;
 use chrono::{Utc, Weekday, Timelike, Datelike};
 
 mod core;
+mod historical;
 mod universe;
 mod portfolio;
 mod broker;

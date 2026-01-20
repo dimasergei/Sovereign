@@ -34,6 +34,7 @@ pub mod sharded_memory;
 pub mod streaming;
 pub mod llm;
 pub mod resilience;
+pub mod historical;
 
 // Re-export commonly used types
 pub use agent::{SymbolAgent, AgentSignal, Signal, Side, Position, EntryContext};
@@ -118,4 +119,7 @@ pub use resilience::{
     LlmFallbackManager, LlmSource,
     BacktestValidator, DailyBacktestResult, DecisionAnalysis,
     AutoRuleGenerator, ProposedRule, FailurePattern,
+};
+pub use historical::{
+    HistoricalIntelligence, HistoricalContext, AggregateSignal,
 };

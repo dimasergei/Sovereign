@@ -20,6 +20,7 @@
 //! - FIX protocol support
 
 pub mod core;
+pub mod historical;
 pub mod universe;
 pub mod portfolio;
 pub mod broker;

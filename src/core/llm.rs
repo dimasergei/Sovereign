@@ -8,6 +8,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use super::regime::Regime;
+use super::historical::{HistoricalContext, AggregateSignal};
 
 /// Market state sent to the LLM for analysis
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,6 +140,17 @@ impl LlmClient {
         self.parse_response(&response, state)
     }
 
+    /// Generate a trading decision with historical context
+    pub async fn get_decision_with_history(
+        &self,
+        state: &MarketState,
+        historical: &HistoricalContext,
+    ) -> Result<TradingDecision> {
+        let prompt = self.build_prompt_with_history(state, historical);
+        let response = self.query_ollama(&prompt).await?;
+        self.parse_response(&response, state)
+    }
+
     /// Build the prompt for the LLM
     fn build_prompt(&self, state: &MarketState) -> String {
         format!(
@@ -174,6 +186,72 @@ Respond ONLY with the JSON object, no additional text."#,
             state.atr,
             state.regime,
             state.volume
+        )
+    }
+
+    /// Build prompt with historical intelligence context
+    fn build_prompt_with_history(&self, state: &MarketState, historical: &HistoricalContext) -> String {
+        format!(
+            r#"You are a trading decision engine with access to 10 years of historical market intelligence.
+
+CURRENT MARKET STATE:
+- Symbol: {}
+- Price: {}
+- RSI: {:.2}
+- ATR: {}
+- Regime: {}
+- Volume: {}
+
+=== HISTORICAL INTELLIGENCE ===
+
+{}
+
+{}
+
+{}
+
+AGGREGATE HISTORICAL SIGNAL:
+- Bullish probability: {:.1}%
+- Signal confidence: {:.1}%
+- Based on {} pattern matches and {} similar tick states
+- Direction: {}
+
+Based on the current market state AND the historical intelligence, provide your trading decision.
+Consider:
+1. Historical S/R level behavior (bounce rates, session biases)
+2. Similar pattern outcomes from the past 10 years
+3. Tick-level embedding similarity for regime prediction
+
+Provide your decision in JSON format:
+{{
+    "direction": "LONG" | "SHORT" | "FLAT",
+    "kelly_fraction": <float 0.0-1.0>,
+    "stop_loss": <price or null>,
+    "confidence": <float 0.0-1.0>,
+    "reasoning": "<explanation incorporating historical evidence>"
+}}
+
+Rules:
+- Use historical win rates to inform position sizing (kelly_fraction)
+- Factor in S/R bounce rates for stop loss placement
+- If historical signal and current setup align, increase confidence
+- If they conflict, reduce confidence or stay FLAT
+
+Respond ONLY with the JSON object."#,
+            state.symbol,
+            state.price,
+            state.rsi,
+            state.atr,
+            state.regime,
+            state.volume,
+            historical.sr_context,
+            historical.pattern_context,
+            historical.embedding_context,
+            historical.aggregate_signal.bullish_probability * 100.0,
+            historical.aggregate_signal.confidence * 100.0,
+            historical.aggregate_signal.pattern_matches,
+            historical.aggregate_signal.similar_states,
+            historical.aggregate_signal.direction(),
         )
     }
 
