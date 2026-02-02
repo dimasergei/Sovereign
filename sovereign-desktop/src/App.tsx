@@ -93,6 +93,7 @@ const App: React.FC = () => {
     const [config, setConfig] = useState<ConfigSummary | null>(null);
     const [twsError, setTwsError] = useState<string | null>(null);
     const [chartLoadError, setChartLoadError] = useState<string | null>(null);
+    const [botRunning, setBotRunning] = useState(false);
 
     const chartContainerRef = useRef<HTMLDivElement>(null);
     const chartObjectRef = useRef<IChartApi | null>(null);
@@ -115,6 +116,11 @@ const App: React.FC = () => {
             try {
                 const cfg = await invoke<ConfigSummary>('get_config_summary');
                 setConfig(cfg);
+            } catch (e) { }
+
+            try {
+                const isRunning = await invoke<boolean>('get_engine_status');
+                setBotRunning(isRunning);
             } catch (e) { }
         };
 
@@ -207,13 +213,30 @@ const App: React.FC = () => {
         }
     }, [activeTab, symbol]);
 
+    const toggleBot = async () => {
+        setLoading(true);
+        try {
+            if (botRunning) {
+                await invoke('stop_trading');
+            } else {
+                await invoke('start_trading');
+            }
+            const isRunning = await invoke<boolean>('get_engine_status');
+            setBotRunning(isRunning);
+        } catch (e) {
+            console.error(e);
+        } finally {
+            setLoading(false);
+        }
+    };
+
     const runAnalysis = async () => {
         setLoading(true);
         setIntel(null);
         try {
             const result = await invoke<IntelData>('run_intelligence', { symbol });
             setIntel(result);
-        } catch (e) {
+        } catch (e: any) {
             console.error(e);
         } finally {
             setLoading(false);
@@ -256,7 +279,10 @@ const App: React.FC = () => {
                         {twsError ? (
                             <div className="tws-error"><AlertTriangle size={14} /> {twsError.includes("Connection") ? "TWS DISCONNECTED" : "TWS ERROR"}</div>
                         ) : (
-                            <div className="tws-status"><div className="status-dot"></div> CONNECTED TO IBKR</div>
+                            <div className="tws-status">
+                                <div className="status-dot"></div> CONNECTED TO IBKR
+                                {botRunning && <div className="bot-active-tag"><Zap size={10} fill="currentColor" /> BOT ACTIVE</div>}
+                            </div>
                         )}
                     </div>
                     <div className="ticker-search">
@@ -272,6 +298,18 @@ const App: React.FC = () => {
                             <div className="stat-card highlight"><span className="label">P&L</span><div className={`value ${account.pnl >= 0 ? 'up' : 'down'}`}>{account.pnl >= 0 ? '+' : ''}${account.pnl.toLocaleString()}</div></div>
                             <div className="stat-card"><span className="label">POWER</span><div className="value">${account.buying_power.toLocaleString()}</div></div>
                             <div className="stat-card"><span className="label">EXPOSURE</span><div className="value">${account.exposure.toLocaleString()}</div></div>
+                        </div>
+
+                        <div className="engine-control-card fade-in">
+                            <div className="ec-info">
+                                <div className={`ec-status-badge ${botRunning ? 'running' : 'stopped'}`}>
+                                    {botRunning ? "AUTONOMOUS CORE ACTIVE" : "ENGINE STANDBY"}
+                                </div>
+                                <p>Sovereign Perceptual Engine is currently {botRunning ? 'monitoring all symbol agents' : 'awaiting manual deployment'}.</p>
+                            </div>
+                            <button className={`bot-toggle-btn ${botRunning ? 'stop' : 'start'}`} onClick={toggleBot} disabled={loading}>
+                                {loading ? <RefreshCcw size={16} className="spin" /> : (botRunning ? 'DEACTIVATE ENGINE' : 'DEPLOY CORE BOT')}
+                            </button>
                         </div>
                         <div className="order-book-card">
                             <h3>Terminal Events</h3>
@@ -320,7 +358,15 @@ const App: React.FC = () => {
                                     <div className="conf-bar-wrap"><div className="conf-bar-fill" style={{ width: `${intel.confidence * 100}%` }}></div></div>
                                 </div>
                             </div>
-                        ) : <div className="intel-placeholder"><BrainCircuit size={64} /><p>Awaiting symbol activation...</p></div>}
+                        ) : (
+                            <div className="intel-placeholder">
+                                <BrainCircuit size={80} className="brain-glow" />
+                                <p>Awaiting symbol activation...</p>
+                                <div style={{ fontSize: '12px', color: 'rgba(255,255,255,0.3)', maxWidth: '300px', textAlign: 'center' }}>
+                                    Select a symbol and execute analysis to initiate the adversarial multi-analyst debate.
+                                </div>
+                            </div>
+                        )}
                     </div>
                 )}
 
@@ -418,6 +464,14 @@ const App: React.FC = () => {
         .run-btn { background: var(--primary); color: black; border: none; padding: 12px 24px; border-radius: 8px; font-weight: 800; cursor: pointer; transition: all 0.2s; }
         .run-btn:hover { filter: brightness(1.2); transform: scale(1.02); }
         .run-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        
+        /* Intel Tab Fixes */
+        .intel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 32px; }
+        .intel-header h2 { font-size: 24px; font-weight: 900; letter-spacing: -0.02em; }
+        .intel-placeholder { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 400px; color: var(--text-dim); gap: 24px; opacity: 0.8; }
+        .intel-placeholder p { font-size: 16px; font-weight: 500; letter-spacing: 0.02em; }
+        .brain-glow { filter: drop-shadow(0 0 20px var(--primary-glow)); color: var(--primary); }
+        
         .intel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
         .debate-panel { padding: 20px; border-radius: 12px; background: rgba(255,255,255,0.02); border-top: 4px solid var(--border-color); }
         .debate-panel.bull { border-color: var(--success); }
@@ -444,6 +498,17 @@ const App: React.FC = () => {
         .mini-card .value { font-size: 16px; font-weight: 800; }
         .symbol-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
         .status-badge { color: var(--success); border: 1px solid rgba(0,255,136,0.3); background: rgba(0,255,136,0.05); border-radius: 99px; padding: 4px 12px; fontSize: 11px; display: flex; align-items: center; gap: 4px; }
+        
+        .bot-active-tag { margin-left: 8px; font-size: 10px; color: var(--primary); background: rgba(0,242,255,0.1); padding: 2px 8px; border-radius: 4px; display: flex; align-items: center; gap: 4px; border: 1px solid rgba(0,242,255,0.2); }
+        .engine-control-card { margin-top: 24px; padding: 32px; background: linear-gradient(135deg, rgba(0,242,255,0.05) 0%, rgba(0,0,0,0) 100%); border: 1px solid rgba(0,242,255,0.2); border-radius: 16px; display: flex; justify-content: space-between; align-items: center; }
+        .ec-status-badge { font-size: 10px; font-weight: 900; letter-spacing: 0.1em; margin-bottom: 8px; display: inline-block; padding: 4px 12px; border-radius: 4px; }
+        .ec-status-badge.running { background: rgba(0,255,136,0.1); color: var(--success); }
+        .ec-status-badge.stopped { background: rgba(255,255,255,0.05); color: var(--text-dim); }
+        .ec-info p { font-size: 14px; color: var(--text-dim); max-width: 400px; }
+        .bot-toggle-btn { padding: 12px 32px; border-radius: 8px; font-weight: 800; border: none; cursor: pointer; transition: all 0.2s; font-size: 14px; }
+        .bot-toggle-btn.start { background: var(--primary); color: black; box-shadow: 0 0 20px rgba(0,242,255,0.3); }
+        .bot-toggle-btn.stop { background: rgba(255,62,62,0.1); color: var(--danger); border: 1px solid rgba(255,62,62,0.2); }
+        .bot-toggle-btn:hover { transform: scale(1.05); filter: brightness(1.2); }
       `}</style>
         </div>
     );

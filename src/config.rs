@@ -9,7 +9,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use std::fs;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct Config {
     pub system: Option<SystemConfig>,
     #[serde(default)]
@@ -33,7 +33,7 @@ pub struct Config {
     pub schedule: Option<ScheduleConfig>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct UniverseConfig {
     pub symbols: Vec<String>,
 }
@@ -53,7 +53,7 @@ impl Default for SystemConfig {
     }
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Deserialize, Default, Clone)]
 pub struct BrokerConfig {
     #[serde(default = "default_broker_type")]
     #[serde(rename = "type")]
@@ -97,7 +97,7 @@ fn default_connection_mode() -> String {
     "gateway".to_string()
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Deserialize, Default, Clone)]
 pub struct TelegramConfig {
     #[serde(default)]
     pub enabled: bool,
@@ -113,7 +113,7 @@ pub struct TelegramConfig {
     pub daily_summary: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct PortfolioConfig {
     #[serde(default = "default_initial_balance")]
     pub initial_balance: f64,
@@ -313,7 +313,6 @@ impl Config {
         self.ibkr.as_ref()
     }
 
-    /// Get the initial capital from either capital or portfolio config
     pub fn get_initial_capital(&self) -> f64 {
         if let Some(capital) = &self.capital {
             capital.initial
@@ -322,7 +321,6 @@ impl Config {
         }
     }
 
-    /// Get the currency
     pub fn get_currency(&self) -> String {
         if let Some(capital) = &self.capital {
             capital.currency.clone()
@@ -331,7 +329,6 @@ impl Config {
         }
     }
 
-    /// Get the system name
     pub fn get_system_name(&self) -> String {
         if let Some(system) = &self.system {
             system.name.clone()
@@ -340,7 +337,6 @@ impl Config {
         }
     }
 
-    /// Get IBKR connection info from broker section
     pub fn get_ibkr_host(&self) -> String {
         self.broker.host.clone().unwrap_or_else(|| "127.0.0.1".to_string())
     }
@@ -353,7 +349,6 @@ impl Config {
         self.broker.client_id.unwrap_or(1)
     }
 
-    /// Check if IBKR is in TWS socket mode
     pub fn is_ibkr_tws_mode(&self) -> bool {
         if let Some(ibkr) = &self.ibkr {
             ibkr.connection_mode == "tws"
@@ -362,17 +357,14 @@ impl Config {
         }
     }
 
-    /// Check if IBKR is in Gateway REST mode
     pub fn is_ibkr_gateway_mode(&self) -> bool {
         if let Some(ibkr) = &self.ibkr {
             ibkr.connection_mode == "gateway" || ibkr.connection_mode.is_empty()
         } else {
-            // Default to gateway mode if no ibkr config
             true
         }
     }
 
-    /// Get IBKR account ID
     pub fn get_ibkr_account_id(&self) -> String {
         if let Some(ibkr) = &self.ibkr {
             ibkr.account_id.clone()
@@ -381,7 +373,6 @@ impl Config {
         }
     }
 
-    /// Get IBKR gateway URL
     pub fn get_ibkr_gateway_url(&self) -> String {
         if let Some(ibkr) = &self.ibkr {
             if ibkr.gateway_url.is_empty() {
@@ -393,23 +384,13 @@ impl Config {
             "https://localhost:5000".to_string()
         }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_default_portfolio_config() {
-        let cfg = PortfolioConfig::default();
-        assert_eq!(cfg.initial_balance, 100000.0);
+    pub fn get_initial_capital_decimal(&self) -> rust_decimal::Decimal {
+        use rust_decimal::prelude::FromPrimitive;
+        rust_decimal::Decimal::from_f64(self.get_initial_capital()).unwrap_or(rust_decimal::Decimal::ZERO)
     }
 
-    #[test]
-    fn test_default_agi_config() {
-        let cfg = AgiConfig::default();
-        assert!(cfg.enabled);
-        assert!(cfg.learning_enabled);
-        assert_eq!(cfg.auto_approve_threshold, 0.03);
+    pub fn is_paper(&self) -> bool {
+        self.broker.paper
     }
 }

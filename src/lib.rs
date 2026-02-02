@@ -29,3 +29,4 @@ pub mod comms;
 pub mod config;
 pub mod execution;
 pub mod signals;
+pub mod engine;

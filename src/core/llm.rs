@@ -119,6 +119,7 @@ struct OllamaResponse {
 }
 
 /// LLM client for trading decisions
+#[derive(Clone)]
 pub struct LlmClient {
     client: reqwest::Client,
     base_url: String,

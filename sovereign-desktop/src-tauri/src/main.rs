@@ -10,6 +10,7 @@ use serde::Serialize;
 use tokio::sync::Mutex;
 use std::sync::Arc;
 use std::path::Path;
+use sovereign::engine::TradingEngine;
 
 #[derive(Serialize)]
 struct DesktopIntel {
@@ -68,6 +69,7 @@ struct ConfigSummary {
 
 struct AppState {
     broker: Mutex<Option<TwsBroker>>,
+    engine: TradingEngine,
     config: Config,
     config_path: String,
 }
@@ -226,6 +228,22 @@ async fn get_chart_data(symbol: String, state: tauri::State<'_, Arc<AppState>>) 
 }
 
 #[tauri::command]
+async fn start_trading(state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
+    state.engine.start().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn stop_trading(state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
+    state.engine.stop().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_engine_status(state: tauri::State<'_, Arc<AppState>>) -> Result<bool, String> {
+    Ok(state.engine.is_running().await)
+}
+
+#[tauri::command]
 async fn get_config_summary(state: tauri::State<'_, Arc<AppState>>) -> Result<ConfigSummary, String> {
     Ok(ConfigSummary {
         symbols: state.config.universe.symbols.clone(),
@@ -265,6 +283,7 @@ fn main() {
 
     let app_state = Arc::new(AppState {
         broker: Mutex::new(None),
+        engine: TradingEngine::new(config.clone()),
         config,
         config_path: final_path,
     });
@@ -283,7 +302,10 @@ fn main() {
             get_account_data, 
             get_risk_data, 
             get_chart_data, 
-            get_config_summary
+            get_config_summary,
+            start_trading,
+            stop_trading,
+            get_engine_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

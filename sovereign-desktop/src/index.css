@@ -1,13 +1,14 @@
 :root {
   --primary: #00f2ff;
+  --primary-glow: rgba(0, 242, 255, 0.3);
   --success: #00ff88;
   --danger: #ff3e3e;
   --text-main: #f0f2f5;
   --text-dim: #94a3b8;
-  --bg-dark: #090a0c;
-  --bg-card: rgba(18, 20, 26, 0.4);
+  --bg-dark: #050505;
+  --bg-card: rgba(15, 18, 24, 0.5);
   --border-color: rgba(255, 255, 255, 0.08);
-  --glass-blur: 32px;
+  --glass-blur: 40px;
 }
 
 * {
@@ -34,7 +35,9 @@ body {
   display: flex;
   height: 100%;
   width: 100%;
-  background: rgba(13, 14, 18, 0.7);
+  background: radial-gradient(circle at top right, rgba(0, 242, 255, 0.05), transparent),
+    radial-gradient(circle at bottom left, rgba(0, 255, 136, 0.03), transparent),
+    rgba(6, 7, 10, 0.8);
   backdrop-filter: blur(var(--glass-blur));
 }
 

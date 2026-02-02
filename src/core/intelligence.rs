@@ -257,9 +257,10 @@ impl IntelligenceEngine {
         ).await?;
 
         // Phase 3: Judge the debate
+        println!("[INTEL] Judging the debate for {}...", symbol);
         let judgment = self.judge_debate(&debate_state, symbol).await?;
 
-        info!("[INTEL] Debate complete. Final bias: {:.2}", judgment.final_bias);
+        println!("[INTEL] Analysis complete for {}. Final bias: {:.2}", symbol, judgment.final_bias);
 
         // Aggregate into final intelligence
         let final_bias = self.aggregate_bias(&news, &sentiment, &fundamentals, &technical, &judgment);
@@ -283,9 +284,16 @@ impl IntelligenceEngine {
         // For now, we'll run these sequentially to avoid multiple LLM client issues
         // In production, you'd use Arc<LlmClient> and spawn tasks
         
+        println!("[INTEL] Running News Analyst...");
         let news = self.run_news_analyst(symbol).await.unwrap_or_default();
+        
+        println!("[INTEL] Running Sentiment Analyst...");
         let sentiment = self.run_sentiment_analyst(symbol).await.unwrap_or_default();
+        
+        println!("[INTEL] Running Fundamentals Analyst...");
         let fundamentals = self.run_fundamentals_analyst(symbol).await.unwrap_or_default();
+        
+        println!("[INTEL] Running Technical Analyst...");
         let technical = self.run_technical_analyst(symbol).await.unwrap_or_default();
 
         Ok((news, sentiment, fundamentals, technical))

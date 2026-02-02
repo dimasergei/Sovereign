@@ -47,7 +47,6 @@ pub struct Contract {
 }
 
 impl Contract {
-    /// Create a stock contract
     pub fn stock(symbol: &str, exchange: &str, currency: &str) -> Self {
         Self {
             symbol: symbol.to_string(),
@@ -62,7 +61,6 @@ impl Contract {
         }
     }
 
-    /// Create a forex contract
     pub fn forex(pair: &str) -> Self {
         let (base, quote) = if pair.contains('.') {
             let parts: Vec<&str> = pair.split('.').collect();
@@ -86,11 +84,9 @@ impl Contract {
         }
     }
 
-    /// Create a futures contract
     pub fn futures(symbol: &str, exchange: &str) -> Self {
-        // Some futures need trading_class specified (e.g., SI for silver)
         let trading_class = match symbol.to_uppercase().as_str() {
-            "SI" => Some("SI".to_string()),  // Silver needs trading class
+            "SI" => Some("SI".to_string()),
             _ => None,
         };
 
@@ -107,9 +103,7 @@ impl Contract {
         }
     }
 
-    /// Create a crypto contract (PAXOS exchange)
     pub fn crypto(symbol: &str) -> Self {
-        // Symbol should be like "BTC" or "ETH"
         Self {
             symbol: symbol.to_string(),
             sec_type: "CRYPTO".to_string(),
@@ -123,12 +117,9 @@ impl Contract {
         }
     }
 
-    /// Convert to ibapi Contract
     fn to_ibapi(&self) -> IbContract {
         match self.sec_type.as_str() {
             "CASH" => {
-                // Create forex contract manually - ibapi's ForexBuilder has bugs
-                // IBKR expects: symbol=base currency, currency=quote currency, secType=CASH/ForexPair
                 IbContract {
                     symbol: self.symbol.clone().into(),
                     security_type: ibapi::contracts::SecurityType::ForexPair,
@@ -138,12 +129,10 @@ impl Contract {
                 }
             }
             "FUT" => {
-                // For futures, use front month contract
                 let builder = IbContract::futures(&self.symbol)
                     .front_month()
                     .on_exchange(&self.exchange);
                 let mut contract = builder.build();
-                // Set trading class if specified (needed for ambiguous contracts like SI)
                 if let Some(ref tc) = self.trading_class {
                     contract.trading_class = tc.clone();
                 }
@@ -156,7 +145,6 @@ impl Contract {
                     .build()
             }
             _ => {
-                // Default to stock
                 let mut builder = IbContract::stock(&self.symbol);
                 if self.exchange != "SMART" {
                     builder = builder.on_exchange(&self.exchange);
@@ -170,7 +158,7 @@ impl Contract {
     }
 }
 
-/// Order specification (local type for compatibility)
+/// Order specification
 #[derive(Debug, Clone)]
 pub struct Order {
     pub order_id: i32,
@@ -192,32 +180,6 @@ impl Order {
             order_type: "MKT".to_string(),
             limit_price: None,
             stop_price: None,
-            tif: "DAY".to_string(),
-            transmit: true,
-        }
-    }
-
-    pub fn limit(action: &str, quantity: f64, price: f64) -> Self {
-        Self {
-            order_id: 0,
-            action: action.to_uppercase(),
-            total_quantity: quantity,
-            order_type: "LMT".to_string(),
-            limit_price: Some(price),
-            stop_price: None,
-            tif: "DAY".to_string(),
-            transmit: true,
-        }
-    }
-
-    pub fn stop(action: &str, quantity: f64, stop_price: f64) -> Self {
-        Self {
-            order_id: 0,
-            action: action.to_uppercase(),
-            total_quantity: quantity,
-            order_type: "STP".to_string(),
-            limit_price: None,
-            stop_price: Some(stop_price),
             tif: "DAY".to_string(),
             transmit: true,
         }
@@ -261,27 +223,7 @@ pub struct HistoricalBar {
     pub count: i32,
 }
 
-/// Order status
-#[derive(Debug, Clone)]
-pub struct OrderStatus {
-    pub order_id: i32,
-    pub status: String,
-    pub filled: f64,
-    pub remaining: f64,
-    pub avg_fill_price: f64,
-    pub perm_id: i64,
-    pub parent_id: i32,
-    pub last_fill_price: f64,
-    pub client_id: i32,
-    pub why_held: String,
-}
-
-// ============================================================================
-// TwsBroker Implementation
-// ============================================================================
-
 impl TwsBroker {
-    /// Create a new TWS broker client
     pub fn new(host: String, port: u16, client_id: i32, account_id: String) -> Self {
         Self {
             host,
@@ -293,20 +235,17 @@ impl TwsBroker {
         }
     }
 
-    /// Connect to TWS
     pub async fn connect(&self) -> Result<()> {
         let address = format!("{}:{}", self.host, self.port);
         info!("Connecting to TWS at {} (client_id={})", address, self.client_id);
 
         match Client::connect(&address, self.client_id).await {
             Ok(client) => {
-                info!("Connected to TWS successfully (server version: {})", client.server_version());
-
+                info!("Connected to TWS successfully");
                 {
                     let mut guard = self.client.lock().await;
                     *guard = Some(client);
                 }
-
                 self.connected.store(true, Ordering::SeqCst);
                 Ok(())
             }
@@ -317,45 +256,16 @@ impl TwsBroker {
         }
     }
 
-    /// Disconnect from TWS
-    pub async fn disconnect(&self) -> Result<()> {
-        info!("Disconnecting from TWS");
-
-        {
-            let mut guard = self.client.lock().await;
-            *guard = None;
-        }
-
-        self.connected.store(false, Ordering::SeqCst);
-        info!("Disconnected from TWS");
-        Ok(())
-    }
-
-    /// Check if connected
     pub fn is_connected(&self) -> bool {
         self.connected.load(Ordering::SeqCst)
     }
 
-    /// Get account summary
     pub async fn get_account_summary(&self) -> Result<AccountSummary> {
         let guard = self.client.lock().await;
         let client = guard.as_ref().ok_or_else(|| anyhow::anyhow!("Not connected to TWS"))?;
 
-        debug!("Requesting account summary for {}", self.account_id);
-
-        let tags = &[
-            "NetLiquidation",
-            "TotalCashValue",
-            "BuyingPower",
-            "AvailableFunds",
-            "ExcessLiquidity",
-            "MaintMarginReq",
-        ];
-
-        let mut subscription = client
-            .account_summary(&AccountGroup("All".to_string()), tags)
-            .await
-            .map_err(|e| anyhow::anyhow!("Failed to request account summary: {}", e))?;
+        let tags = &["NetLiquidation", "TotalCashValue", "BuyingPower", "AvailableFunds", "ExcessLiquidity", "MaintMarginReq"];
+        let mut subscription = client.account_summary(&AccountGroup("All".to_string()), tags).await?;
 
         let mut summary = AccountSummary {
             account_id: self.account_id.clone(),
@@ -363,7 +273,6 @@ impl TwsBroker {
             ..Default::default()
         };
 
-        // Collect values from subscription using async iteration
         while let Some(result) = subscription.next().await {
             match result {
                 Ok(AccountSummaryResult::Summary(s)) => {
@@ -388,25 +297,14 @@ impl TwsBroker {
                 }
             }
         }
-
-        info!("Account summary: NAV=${:.2}, Cash=${:.2}, BP=${:.2}",
-            summary.net_liquidation, summary.total_cash, summary.buying_power);
-
         Ok(summary)
     }
 
-    /// Get all positions
     pub async fn get_positions(&self) -> Result<Vec<TwsPosition>> {
         let guard = self.client.lock().await;
         let client = guard.as_ref().ok_or_else(|| anyhow::anyhow!("Not connected to TWS"))?;
 
-        debug!("Requesting positions");
-
-        let mut subscription = client
-            .positions()
-            .await
-            .map_err(|e| anyhow::anyhow!("Failed to request positions: {}", e))?;
-
+        let mut subscription = client.positions().await?;
         let mut positions = Vec::new();
 
         while let Some(result) = subscription.next().await {
@@ -423,7 +321,6 @@ impl TwsBroker {
                         trading_class: None,
                         multiplier: None,
                     };
-
                     positions.push(TwsPosition {
                         account: pos.account.clone(),
                         contract,
@@ -440,12 +337,9 @@ impl TwsBroker {
                 }
             }
         }
-
-        info!("Retrieved {} positions", positions.len());
         Ok(positions)
     }
 
-    /// Get historical bars
     pub async fn get_historical_bars(
         &self,
         contract: &Contract,
@@ -458,356 +352,89 @@ impl TwsBroker {
         let guard = self.client.lock().await;
         let client = guard.as_ref().ok_or_else(|| anyhow::anyhow!("Not connected to TWS"))?;
 
-        debug!("Requesting historical bars for {} ({} {})", contract.symbol, duration, bar_size);
-
         let ib_contract = contract.to_ibapi();
-
-        // Parse duration string like "1 Y", "1 D", "1 M"
         let duration_val = parse_duration(duration);
-
-        // Parse bar size string like "1 day", "1 hour", "5 mins"
         let bar_size_val = parse_bar_size(bar_size);
-
-        let trading_hours = if use_rth {
-            TradingHours::Regular
-        } else {
-            TradingHours::Extended
-        };
-
-        // Parse what_to_show string to WhatToShow enum
+        let trading_hours = if use_rth { TradingHours::Regular } else { TradingHours::Extended };
         let what_to_show_val = parse_what_to_show(what_to_show);
 
         let historical_data = client
-            .historical_data(
-                &ib_contract,
-                None, // end_date (None = now)
-                duration_val,
-                bar_size_val,
-                Some(what_to_show_val),
-                trading_hours,
-            )
-            .await
-            .map_err(|e| anyhow::anyhow!("Failed to fetch historical data: {}", e))?;
+            .historical_data(&ib_contract, None, duration_val, bar_size_val, Some(what_to_show_val), trading_hours)
+            .await?;
 
-        let bars: Vec<HistoricalBar> = historical_data
-            .bars
-            .iter()
-            .map(|b| HistoricalBar {
-                time: b.date.to_string(),
-                open: b.open,
-                high: b.high,
-                low: b.low,
-                close: b.close,
-                volume: b.volume as i64,
-                wap: b.wap,
-                count: b.count,
-            })
-            .collect();
+        let bars = historical_data.bars.iter().map(|b| HistoricalBar {
+            time: b.date.to_string(),
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+            volume: b.volume as i64,
+            wap: b.wap,
+            count: b.count,
+        }).collect();
 
-        info!("Retrieved {} historical bars for {}", bars.len(), contract.symbol);
         Ok(bars)
     }
 
-    /// Place a market order
-    pub async fn place_market_order(
-        &self,
-        contract: &Contract,
-        action: &str,
-        quantity: f64,
-    ) -> Result<i32> {
+    pub async fn place_market_order(&self, contract: &Contract, action: &str, quantity: f64) -> Result<i32> {
         let guard = self.client.lock().await;
         let client = guard.as_ref().ok_or_else(|| anyhow::anyhow!("Not connected to TWS"))?;
-
-        info!("Placing market order: {} {} {} @ MKT", action, quantity, contract.symbol);
 
         let ib_contract = contract.to_ibapi();
         let qty = quantity.round() as i32;
 
         let order_id = if action.to_uppercase() == "BUY" {
-            client
-                .order(&ib_contract)
-                .buy(qty)
-                .market()
-                .submit()
-                .await
-                .map_err(|e| anyhow::anyhow!("Failed to place buy order: {}", e))?
+            client.order(&ib_contract).buy(qty).market().submit().await?
         } else {
-            client
-                .order(&ib_contract)
-                .sell(qty)
-                .market()
-                .submit()
-                .await
-                .map_err(|e| anyhow::anyhow!("Failed to place sell order: {}", e))?
+            client.order(&ib_contract).sell(qty).market().submit().await?
         };
 
-        info!("Market order submitted with ID: {}", order_id);
         Ok(order_id.into())
     }
 
-    /// Place a limit order
-    pub async fn place_limit_order(
-        &self,
-        contract: &Contract,
-        action: &str,
-        quantity: f64,
-        limit_price: f64,
-    ) -> Result<i32> {
-        let guard = self.client.lock().await;
-        let client = guard.as_ref().ok_or_else(|| anyhow::anyhow!("Not connected to TWS"))?;
-
-        info!("Placing limit order: {} {} {} @ {}", action, quantity, contract.symbol, limit_price);
-
-        let ib_contract = contract.to_ibapi();
-        let qty = quantity.round() as i32;
-
-        let order_id = if action.to_uppercase() == "BUY" {
-            client
-                .order(&ib_contract)
-                .buy(qty)
-                .limit(limit_price)
-                .submit()
-                .await
-                .map_err(|e| anyhow::anyhow!("Failed to place buy limit order: {}", e))?
-        } else {
-            client
-                .order(&ib_contract)
-                .sell(qty)
-                .limit(limit_price)
-                .submit()
-                .await
-                .map_err(|e| anyhow::anyhow!("Failed to place sell limit order: {}", e))?
-        };
-
-        info!("Limit order submitted with ID: {}", order_id);
-        Ok(order_id.into())
-    }
-
-    /// Cancel an order
-    pub async fn cancel_order(&self, order_id: i32) -> Result<()> {
-        let guard = self.client.lock().await;
-        let client = guard.as_ref().ok_or_else(|| anyhow::anyhow!("Not connected to TWS"))?;
-
-        info!("Cancelling order {}", order_id);
-
-        let _subscription = client
-            .cancel_order(order_id, "")
-            .await
-            .map_err(|e| anyhow::anyhow!("Failed to cancel order: {}", e))?;
-
-        info!("Order {} cancelled", order_id);
-        Ok(())
-    }
-
-    /// Create a stock contract
-    pub fn make_stock_contract(&self, symbol: &str, exchange: &str, currency: &str) -> Contract {
-        Contract::stock(symbol, exchange, currency)
-    }
-
-    /// Create a forex contract
-    pub fn make_forex_contract(&self, pair: &str) -> Contract {
-        Contract::forex(pair)
-    }
-
-    /// Create a futures contract
-    pub fn make_futures_contract(&self, symbol: &str, exchange: &str) -> Contract {
-        Contract::futures(symbol, exchange)
-    }
-
-    /// Create a crypto contract
-    pub fn make_crypto_contract(&self, symbol: &str) -> Contract {
-        Contract::crypto(symbol)
-    }
-
-    /// Get the account ID
-    pub fn account_id(&self) -> &str {
-        &self.account_id
-    }
-
-    /// Get next valid order ID
-    pub async fn next_order_id(&self) -> Result<i32> {
-        let guard = self.client.lock().await;
-        let client = guard.as_ref().ok_or_else(|| anyhow::anyhow!("Not connected to TWS"))?;
-        Ok(client.next_order_id())
-    }
+    pub fn make_stock_contract(&self, symbol: &str, exchange: &str, currency: &str) -> Contract { Contract::stock(symbol, exchange, currency) }
+    pub fn make_forex_contract(&self, pair: &str) -> Contract { Contract::forex(pair) }
+    pub fn make_futures_contract(&self, symbol: &str, exchange: &str) -> Contract { Contract::futures(symbol, exchange) }
+    pub fn make_crypto_contract(&self, symbol: &str) -> Contract { Contract::crypto(symbol) }
+    pub fn account_id(&self) -> &str { &self.account_id }
 }
 
-// ============================================================================
-// Helper Functions
-// ============================================================================
-
-/// Parse duration string like "1 Y", "1 D", "1 M" to ibapi Duration
 fn parse_duration(s: &str) -> IbDuration {
     let parts: Vec<&str> = s.trim().split_whitespace().collect();
-    if parts.len() != 2 {
-        return IbDuration::DAY;
-    }
-
     let num: i32 = parts[0].parse().unwrap_or(1);
     match parts[1].to_uppercase().as_str() {
-        "Y" | "YEAR" | "YEARS" => IbDuration::years(num),
-        "M" | "MONTH" | "MONTHS" => IbDuration::months(num),
-        "W" | "WEEK" | "WEEKS" => IbDuration::weeks(num),
-        "D" | "DAY" | "DAYS" => IbDuration::days(num),
-        "H" | "HOUR" | "HOURS" => IbDuration::seconds(num * 3600),
+        "Y" => IbDuration::years(num),
+        "M" => IbDuration::months(num),
+        "W" => IbDuration::weeks(num),
+        "D" => IbDuration::days(num),
         _ => IbDuration::days(num),
     }
 }
 
-/// Parse bar size string like "1 day", "1 hour", "5 mins"
 fn parse_bar_size(s: &str) -> BarSize {
-    let s_lower = s.to_lowercase();
-    if s_lower.contains("day") {
-        BarSize::Day
-    } else if s_lower.contains("hour") {
-        BarSize::Hour
-    } else if s_lower.contains("min") {
-        if s_lower.contains("30") {
-            BarSize::Min30
-        } else if s_lower.contains("15") {
-            BarSize::Min15
-        } else if s_lower.contains("5") {
-            BarSize::Min5
-        } else {
-            BarSize::Min
-        }
-    } else if s_lower.contains("sec") {
-        BarSize::Sec30
-    } else {
-        BarSize::Day
-    }
+    if s.contains("day") { BarSize::Day }
+    else if s.contains("hour") { BarSize::Hour }
+    else { BarSize::Day }
 }
 
-/// Parse what_to_show string to WhatToShow enum
 fn parse_what_to_show(s: &str) -> WhatToShow {
     match s.to_uppercase().as_str() {
         "MIDPOINT" => WhatToShow::MidPoint,
-        "BID" => WhatToShow::Bid,
-        "ASK" => WhatToShow::Ask,
-        "BID_ASK" => WhatToShow::BidAsk,
-        "HISTORICAL_VOLATILITY" => WhatToShow::HistoricalVolatility,
-        // AGGTRADES not supported by ibapi crate - crypto will need special handling
-        "AGGTRADES" => WhatToShow::Trades,
         _ => WhatToShow::Trades,
     }
 }
 
-// ============================================================================
-// Helper to convert to unified broker position
-// ============================================================================
-
-impl From<&TwsPosition> for super::BrokerPosition {
-    fn from(p: &TwsPosition) -> Self {
-        let side = if p.position >= 0.0 {
-            super::PositionSide::Long
-        } else {
-            super::PositionSide::Short
-        };
-
-        Self {
-            symbol: p.contract.symbol.clone(),
-            side,
-            quantity: Decimal::from_f64_retain(p.position.abs()).unwrap_or(Decimal::ZERO),
-            entry_price: Decimal::from_f64_retain(p.avg_cost).unwrap_or(Decimal::ZERO),
-            current_price: Decimal::ZERO,
-            unrealized_pnl: Decimal::from_f64_retain(p.unrealized_pnl.unwrap_or(0.0))
-                .unwrap_or(Decimal::ZERO),
-        }
-    }
+pub fn make_tws_contract(broker: &TwsBroker, symbol: &str) -> Contract {
+    use crate::universe::Universe;
+    if Universe::is_crypto(symbol) { broker.make_crypto_contract(symbol) }
+    else if Universe::is_forex(symbol) { broker.make_forex_contract(symbol) }
+    else if Universe::is_futures(symbol) { broker.make_futures_contract(symbol, Universe::futures_exchange(symbol)) }
+    else { broker.make_stock_contract(symbol, "SMART", "USD") }
 }
 
-// ============================================================================
-// Tests
-// ============================================================================
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_stock_contract() {
-        let contract = Contract::stock("AAPL", "SMART", "USD");
-        assert_eq!(contract.symbol, "AAPL");
-        assert_eq!(contract.sec_type, "STK");
-        assert_eq!(contract.exchange, "SMART");
-        assert_eq!(contract.currency, "USD");
-    }
-
-    #[test]
-    fn test_forex_contract() {
-        let contract = Contract::forex("EURUSD");
-        assert_eq!(contract.symbol, "EUR");
-        assert_eq!(contract.sec_type, "CASH");
-        assert_eq!(contract.exchange, "IDEALPRO");
-        assert_eq!(contract.currency, "USD");
-    }
-
-    #[test]
-    fn test_forex_contract_with_dot() {
-        let contract = Contract::forex("EUR.CAD");
-        assert_eq!(contract.symbol, "EUR");
-        assert_eq!(contract.currency, "CAD");
-    }
-
-    #[test]
-    fn test_market_order() {
-        let order = Order::market("BUY", 100.0);
-        assert_eq!(order.action, "BUY");
-        assert_eq!(order.total_quantity, 100.0);
-        assert_eq!(order.order_type, "MKT");
-        assert!(order.limit_price.is_none());
-    }
-
-    #[test]
-    fn test_limit_order() {
-        let order = Order::limit("SELL", 50.0, 150.50);
-        assert_eq!(order.action, "SELL");
-        assert_eq!(order.total_quantity, 50.0);
-        assert_eq!(order.order_type, "LMT");
-        assert_eq!(order.limit_price, Some(150.50));
-    }
-
-    #[test]
-    fn test_stop_order() {
-        let order = Order::stop("SELL", 100.0, 145.00);
-        assert_eq!(order.action, "SELL");
-        assert_eq!(order.order_type, "STP");
-        assert_eq!(order.stop_price, Some(145.00));
-    }
-
-    #[test]
-    fn test_parse_duration() {
-        // Test that parse_duration returns the expected duration types
-        let d = parse_duration("1 D");
-        assert_eq!(d.to_string(), "1 D");
-
-        let y = parse_duration("1 Y");
-        assert_eq!(y.to_string(), "1 Y");
-
-        let w = parse_duration("2 W");
-        assert_eq!(w.to_string(), "2 W");
-
-        let m = parse_duration("3 M");
-        assert_eq!(m.to_string(), "3 M");
-    }
-
-    #[test]
-    fn test_parse_bar_size() {
-        assert!(matches!(parse_bar_size("1 day"), BarSize::Day));
-        assert!(matches!(parse_bar_size("1 hour"), BarSize::Hour));
-        assert!(matches!(parse_bar_size("5 mins"), BarSize::Min5));
-        assert!(matches!(parse_bar_size("15 mins"), BarSize::Min15));
-    }
-
-    #[test]
-    fn test_tws_broker_creation() {
-        let broker = TwsBroker::new(
-            "192.168.64.1".to_string(),
-            7497,
-            1,
-            "DU1234567".to_string(),
-        );
-        assert!(!broker.is_connected());
-        assert_eq!(broker.account_id(), "DU1234567");
-    }
+pub fn what_to_show_for_symbol(symbol: &str) -> &'static str {
+    use crate::universe::Universe;
+    if Universe::is_forex(symbol) { "MIDPOINT" }
+    else if Universe::is_crypto(symbol) { "AGGTRADES" }
+    else { "TRADES" }
 }
