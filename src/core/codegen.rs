@@ -9,11 +9,9 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 use tracing::{info, warn};
 
 use super::regime::Regime;
-use super::selfmod::ConstitutionalGuard;
 use super::weakness::{Weakness, WeaknessType};
 use super::counterfactual::{TradingInsight, InsightType, CounterfactualResult};
 use super::consolidation::Pattern;
@@ -650,7 +648,7 @@ impl Sandbox {
     /// Run tests on generated code
     pub fn test(&self, code: &GeneratedCode, test_cases: &[EvalContext]) -> TestResults {
         // Validate safety first
-        if let Err(violation) = self.validate_safety(&code.expression) {
+        if let Err(_violation) = self.validate_safety(&code.expression) {
             return TestResults {
                 passed: false,
                 tests_run: 0,
@@ -835,7 +833,7 @@ impl CodeGenerator {
             expression.to_source()
         );
 
-        let mut code = GeneratedCode::new(
+        let code = GeneratedCode::new(
             id,
             CodeType::SignalFilter,
             source_code,
@@ -947,7 +945,7 @@ impl CodeGenerator {
             clamped_expr.to_source()
         );
 
-        let mut code = GeneratedCode::new(
+        let code = GeneratedCode::new(
             id,
             CodeType::ConfidenceAdjuster,
             source_code,
@@ -1031,7 +1029,7 @@ impl CodeGenerator {
             expression.to_source()
         );
 
-        let mut code = GeneratedCode::new(
+        let code = GeneratedCode::new(
             id,
             CodeType::ExitRule,
             source_code,
@@ -1103,7 +1101,7 @@ impl CodeGenerator {
             pattern.member_count
         );
 
-        let mut code = GeneratedCode::new(
+        let code = GeneratedCode::new(
             id,
             CodeType::FeatureExtractor,
             source_code,

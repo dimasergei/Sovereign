@@ -20,8 +20,7 @@
 //! This eliminates the arbitrary window size parameter.
 
 use rust_decimal::Decimal;
-use rust_decimal::prelude::ToPrimitive;
-
+use tracing::{info, debug};
 /// Volume tracker using expanding window (lossless)
 ///
 /// Instead of fixed lookback, tracks ALL historical volume and uses
@@ -302,10 +301,8 @@ pub fn is_buy_capitulation(
 ) -> bool {
     let change = close - open;
     #[allow(deprecated)]
-    matches!(
-        check_capitulation(volume, avg_volume, change),
-        CapitulationSignal::BuyCapitulation
-    )
+    let sig = check_capitulation(volume, avg_volume, change);
+    matches!(sig, CapitulationSignal::BuyCapitulation)
 }
 
 #[deprecated(note = "Use is_sell_capitulation_lossless instead")]
@@ -318,10 +315,8 @@ pub fn is_sell_capitulation(
 ) -> bool {
     let change = close - open;
     #[allow(deprecated)]
-    matches!(
-        check_capitulation(volume, avg_volume, change),
-        CapitulationSignal::SellCapitulation
-    )
+    let sig = check_capitulation(volume, avg_volume, change);
+    matches!(sig, CapitulationSignal::SellCapitulation)
 }
 
 #[cfg(test)]

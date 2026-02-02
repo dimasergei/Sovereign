@@ -95,7 +95,7 @@ impl HistoricalIntelligence {
 
         // Pattern signal
         let pattern_bullish = pattern_summary.win_rate;
-        let pattern_confidence = (pattern_summary.total_matches.min(10) as f64 / 10.0);
+        let pattern_confidence = pattern_summary.total_matches.min(10) as f64 / 10.0;
 
         // Embedding signal
         let embedding_bullish = if similar_states.is_empty() {
@@ -107,7 +107,7 @@ impl HistoricalIntelligence {
                 .count() as f64
                 / similar_states.len() as f64
         };
-        let embedding_confidence = (similar_states.len().min(10) as f64 / 10.0);
+        let embedding_confidence = similar_states.len().min(10) as f64 / 10.0;
 
         // Weighted average
         let total_weight =

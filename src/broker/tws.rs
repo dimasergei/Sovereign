@@ -18,6 +18,7 @@ use ibapi::accounts::{AccountSummaryResult, PositionUpdate};
 use ibapi::accounts::types::AccountGroup;
 
 /// TWS Broker client using native socket API
+#[derive(Clone)]
 pub struct TwsBroker {
     host: String,
     port: u16,

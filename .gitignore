@@ -1,5 +1,12 @@
-/target/
+target/
 Cargo.lock
 .env
 sovereign.log
 config.toml
+node_modules/
+dist/
+.DS_Store
+**/*.rs.bk
+**/target/
+**/node_modules/
+**/dist/

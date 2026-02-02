@@ -35,6 +35,7 @@ pub mod streaming;
 pub mod llm;
 pub mod resilience;
 pub mod historical;
+pub mod intelligence;
 
 // Re-export commonly used types
 pub use agent::{SymbolAgent, AgentSignal, Signal, Side, Position, EntryContext};
@@ -95,7 +96,7 @@ pub use streaming::{
 };
 pub use llm::{
     LlmClient, MarketState as LlmMarketState, TradingDecision,
-    Direction as LlmDirection,
+    Direction as LlmDirection, DEFAULT_LLM_MODEL,
 };
 pub use resilience::{
     TradingState, DegradationLevel, ErrorTracker,
@@ -122,4 +123,10 @@ pub use resilience::{
 };
 pub use historical::{
     HistoricalIntelligence, HistoricalContext, AggregateSignal,
+};
+pub use intelligence::{
+    IntelligenceEngine, MarketIntelligence,
+    NewsReport, SentimentReport, FundamentalsReport, TechnicalReport,
+    DebateState, DebateArgument, DebateSide, DebateJudgment,
+    ImpactLevel, Trend, RiskLevel,
 };

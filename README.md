@@ -61,6 +61,8 @@ The result: a system that adapts to each symbol's unique characteristics without
 | **ExecutionEngine** | `src/execution/mod.rs` | Tier-aware order execution orchestrator |
 | **SmartRouter** | `src/execution/smart_router.rs` | Venue selection with fill rate/cost scoring |
 | **Portfolio** | `src/portfolio.rs` | Position management with risk constraints |
+| **IntelligenceEngine** | `src/core/intelligence.rs` | Multi-analyst debate system for high-level reasoning |
+| **LlmClient** | `src/core/llm.rs` | Local Ollama integration with financial prompts |
 
 ---
 
@@ -102,6 +104,29 @@ Entry signals require volume confirmation:
 | **Cover** | Long position + resistance rejection | Exit long |
 | **Short** | Short position + support bounce | Exit short |
 | **Hold** | No actionable setup | Wait |
+
+---
+
+## Intelligence & Debate System
+
+Sovereign v4 integrates a multi-agent LLM system (ported from TradingAgents) to provide "human-level" reasoning alongside algorithmic precision.
+
+### Multi-Analyst Architecture
+
+1. **News Analyst**: Scans macro events and earnings.
+2. **Sentiment Analyst**: Evaluates social/retail sentiment.
+3. **Fundamentals Analyst**: Checks valuation, revenue trends, and debt.
+4. **Technical Analyst**: Analyzes price action, momentum, and key levels.
+
+### Bull/Bear Debate
+
+Instead of a single LLM output, an **adversarial debate** is conducted to find the most robust perspective:
+1. **Bull Researcher** generates a thesis based on analyst reports.
+2. **Bear Researcher** counters with risks and weaknesses.
+3. Debate continues for configurable rounds (default: 2).
+4. **Impartial Judge** evaluates the winner and assigns a final **bias score** (-1.0 to +1.0).
+
+The output is accessible via Telegram using the `/intel <SYMBOL>` command.
 
 ---
 
@@ -235,6 +260,8 @@ symbols = ["AAPL", "MSFT", "GOOGL", "AMZN", "NVDA"]
 
 - Rust 1.70+
 - SQLite3
+- Ollama (running locally)
+- Recommended Model: `deepseek-r1:14b` (for 16GB+ RAM)
 - (For IBKR) Client Portal Gateway running on `localhost:5000`
 
 ### Build
@@ -273,6 +300,8 @@ sovereign-v4/
 │   │
 │   ├── core/                # Trading logic
 │   │   ├── agent.rs         # SymbolAgent (signal generation)
+│   │   ├── intelligence.rs  # Multi-analyst debate engine
+│   │   ├── llm.rs           # Ollama client & prompts
 │   │   ├── sr.rs            # Support/Resistance counting
 │   │   ├── capitulation.rs  # Volume spike detection
 │   │   ├── types.rs         # Core data structures

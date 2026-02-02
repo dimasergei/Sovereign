@@ -1,0 +1,25 @@
+[package]
+name = "sovereign-desktop"
+version = "0.1.0"
+description = "Sovereign v4 Desktop Dashboard"
+authors = ["Dimitri Schiau"]
+edition = "2021"
+rust-version = "1.70"
+
+[build-dependencies]
+tauri-build = { version = "1.5", features = [] }
+
+[dependencies]
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+tauri = { version = "1.5", features = ["shell-open"] }
+sovereign = { path = "../../" }
+tokio = { version = "1.28", features = ["full"] }
+rust_decimal = "1.30"
+rust_decimal_macros = "1.30"
+toml = "0.8"
+window-vibrancy = "0.4"
+
+[features]
+# default enables signaling the original tauri behavior
+custom-protocol = ["tauri/custom-protocol"]

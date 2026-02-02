@@ -999,3 +999,155 @@ pub async fn send_readiness_summary(
 
     let _ = send(&msg).await;
 }
+
+// ==================== Intelligence Commands ====================
+
+/// Send intelligence help
+pub async fn send_intel_help() {
+    let msg = "🧠 <b>Intelligence Commands</b>\n\n\
+        /intel <SYMBOL> - Run multi-analyst intelligence analysis\n\
+        /intel help - Show this help\n\n\
+        Intelligence analysis includes:\n\
+        • News & macro analysis\n\
+        • Sentiment & social analysis\n\
+        • Fundamentals analysis\n\
+        • Technical analysis\n\
+        • Bull/Bear adversarial debate";
+    let _ = send(msg).await;
+}
+
+/// Send intelligence analysis in progress
+pub async fn send_intel_progress(symbol: &str) {
+    let msg = format!(
+        "🧠 <b>Running Intelligence Analysis</b>\n\n\
+        Symbol: {}\n\n\
+        ⏳ Running analysts...\n\
+        ⏳ Starting Bull/Bear debate...\n\n\
+        This may take 30-60 seconds.",
+        symbol
+    );
+    let _ = send(&msg).await;
+}
+
+/// Send intelligence analysis results
+pub async fn send_intel_report(
+    symbol: &str,
+    news_summary: &str,
+    news_score: f64,
+    sentiment_summary: &str,
+    sentiment_score: f64,
+    fundamentals_summary: &str,
+    valuation_score: f64,
+    technical_summary: &str,
+    momentum_score: f64,
+    debate_winner: Option<&str>,
+    debate_reasoning: &str,
+    final_bias: f64,
+    confidence: f64,
+    recommendation: &str,
+    is_actionable: bool,
+) {
+    let bias_emoji = if final_bias > 0.3 {
+        "🟢"
+    } else if final_bias < -0.3 {
+        "🔴"
+    } else {
+        "🟡"
+    };
+
+    let actionable_str = if is_actionable { "✅ YES" } else { "❌ NO" };
+    
+    let winner_str = debate_winner.unwrap_or("Draw");
+
+    let msg = format!(
+        "🧠 <b>Intelligence Report: {}</b>\n\n\
+        📰 <b>News:</b> {} ({:+.2})\n\
+        💬 <b>Sentiment:</b> {} ({:+.2})\n\
+        📊 <b>Fundamentals:</b> {} ({:.2})\n\
+        📈 <b>Technical:</b> {} ({:+.2})\n\n\
+        ⚖️ <b>Debate Winner:</b> {}\n\
+        <i>{}</i>\n\n\
+        ━━━━━━━━━━━━━━━━━━━━━\n\
+        {} <b>Final Bias:</b> {:+.2}\n\
+        🎯 <b>Confidence:</b> {:.0}%\n\
+        📋 <b>Recommendation:</b> {}\n\
+        ⚡ <b>Actionable:</b> {}",
+        symbol,
+        truncate_str(news_summary, 60), news_score,
+        truncate_str(sentiment_summary, 60), sentiment_score,
+        truncate_str(fundamentals_summary, 60), valuation_score,
+        truncate_str(technical_summary, 60), momentum_score,
+        winner_str,
+        truncate_str(debate_reasoning, 100),
+        bias_emoji, final_bias,
+        confidence * 100.0,
+        recommendation,
+        actionable_str
+    );
+    let _ = send(&msg).await;
+}
+
+/// Truncate string for Telegram display
+fn truncate_str(s: &str, max_len: usize) -> String {
+    if s.len() <= max_len {
+        s.to_string()
+    } else {
+        format!("{}...", &s[..max_len.saturating_sub(3)])
+    }
+}
+
+/// Send intelligence error
+pub async fn send_intel_error(symbol: &str, error: &str) {
+    let msg = format!(
+        "❌ <b>Intelligence Analysis Failed</b>\n\n\
+        Symbol: {}\n\
+        Error: {}",
+        symbol, error
+    );
+    let _ = send(&msg).await;
+}
+
+// ==================== Model Commands ====================
+
+/// Send model status
+pub async fn send_model_status(
+    model_name: &str,
+    ollama_running: bool,
+    model_available: bool,
+) {
+    let ollama_status = if ollama_running { "✅ Running" } else { "❌ Not Running" };
+    let model_status = if model_available { "✅ Available" } else { "❌ Not Found" };
+    
+    let action = if !ollama_running {
+        "\n\n💡 Start Ollama with: <code>ollama serve</code>"
+    } else if !model_available {
+        &format!("\n\n💡 Install model with: <code>ollama pull {}</code>", model_name)
+    } else {
+        "\n\n✅ Ready to use /intel <SYMBOL>"
+    };
+
+    let msg = format!(
+        "🤖 <b>LLM Configuration</b>\n\n\
+        📦 Model: <code>{}</code>\n\
+        🔌 Ollama: {}\n\
+        📥 Model: {}{}",
+        model_name,
+        ollama_status,
+        model_status,
+        action
+    );
+    let _ = send(&msg).await;
+}
+
+/// Send model help
+pub async fn send_model_help() {
+    let msg = "🤖 <b>Model Commands</b>\n\n\
+        /model - Show current LLM configuration\n\n\
+        <b>Recommended models for 16GB RAM:</b>\n\
+        • <code>deepseek-r1:14b</code> - Best for financial analysis\n\
+        • <code>qwen2.5:14b</code> - Good all-rounder\n\
+        • <code>mistral:7b</code> - Fast and efficient\n\n\
+        To change model, edit <code>src/core/llm.rs</code>:\n\
+        <code>DEFAULT_LLM_MODEL</code>";
+    let _ = send(msg).await;
+}

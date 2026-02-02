@@ -1,7 +1,13 @@
 //! LLM-based trading decision engine
 //!
-//! Interfaces with a local Ollama instance running the sovereign-v4 model
-//! to generate trading decisions based on market state.
+//! Interfaces with a local Ollama instance for trading decisions.
+//! Default model: deepseek-r1:14b (optimized for financial reasoning)
+//!
+//! To change the model, run: ollama pull <model-name>
+//! Recommended models for 16GB RAM:
+//!   - deepseek-r1:14b (best for finance)
+//!   - qwen2.5:14b (good all-rounder)
+//!   - mistral:7b (fast and efficient)
 
 use anyhow::{anyhow, Result};
 use rust_decimal::Decimal;
@@ -9,6 +15,11 @@ use serde::{Deserialize, Serialize};
 
 use super::regime::Regime;
 use super::historical::{HistoricalContext, AggregateSignal};
+
+/// Default LLM model for trading decisions
+/// Change this to use a different Ollama model
+/// Recommended for 16GB RAM: deepseek-r1:14b, qwen2.5:14b, mistral:7b
+pub const DEFAULT_LLM_MODEL: &str = "deepseek-r1:14b";
 
 /// Market state sent to the LLM for analysis
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,7 +131,7 @@ impl LlmClient {
         Self {
             client: reqwest::Client::new(),
             base_url: "http://localhost:11434".to_string(),
-            model: "sovereign-v4".to_string(),
+            model: DEFAULT_LLM_MODEL.to_string(),
         }
     }
 

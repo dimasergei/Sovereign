@@ -759,6 +759,97 @@ async fn process_telegram_commands(
                     }
                 }
             }
+            // ==================== Intelligence Commands ====================
+            "/intel" => {
+                let symbol = cmd.args.first().map(|s| s.as_str()).unwrap_or("help");
+                
+                if symbol == "help" || symbol.is_empty() {
+                    telegram::send_intel_help().await;
+                } else {
+                    let symbol_upper = symbol.to_uppercase();
+                    telegram::send_intel_progress(&symbol_upper).await;
+                    
+                    // Create intelligence engine on-demand
+                    let llm = crate::core::LlmClient::new();
+                    let intel_engine = crate::core::IntelligenceEngine::new(llm)
+                        .with_debate_rounds(2);
+                    
+                    // Run the analysis
+                    match intel_engine.analyze(&symbol_upper, crate::core::Regime::Ranging, rust_decimal_macros::dec!(100.0)).await {
+                        Ok(intel) => {
+                            let debate_winner = intel.debate_judgment.as_ref()
+                                .and_then(|j| j.winner.map(|w| match w {
+                                    crate::core::DebateSide::Bull => "Bull",
+                                    crate::core::DebateSide::Bear => "Bear",
+                                }));
+                            let debate_reasoning = intel.debate_judgment.as_ref()
+                                .map(|j| j.reasoning.as_str())
+                                .unwrap_or("No debate judgment");
+                            
+                            telegram::send_intel_report(
+                                &symbol_upper,
+                                &intel.news.summary,
+                                intel.news.sentiment_score,
+                                &intel.sentiment.summary,
+                                intel.sentiment.social_score,
+                                &intel.fundamentals.summary,
+                                intel.fundamentals.valuation_score,
+                                &intel.technical.summary,
+                                intel.technical.momentum_score,
+                                debate_winner,
+                                debate_reasoning,
+                                intel.final_bias,
+                                intel.confidence,
+                                intel.recommendation(),
+                                intel.is_actionable(),
+                            ).await;
+                        }
+                        Err(e) => {
+                            telegram::send_intel_error(&symbol_upper, &e.to_string()).await;
+                        }
+                    }
+                }
+            }
+            "/intelhelp" => {
+                telegram::send_intel_help().await;
+            }
+            // ==================== Model Commands ====================
+            "/model" => {
+                let model_name = crate::core::DEFAULT_LLM_MODEL;
+                
+                // Check if Ollama is running
+                let client = reqwest::Client::new();
+                let ollama_running = client
+                    .get("http://localhost:11434/api/tags")
+                    .timeout(std::time::Duration::from_secs(3))
+                    .send()
+                    .await
+                    .is_ok();
+                
+                // Check if model is available
+                let model_available = if ollama_running {
+                    if let Ok(resp) = client
+                        .get("http://localhost:11434/api/tags")
+                        .send()
+                        .await
+                    {
+                        if let Ok(body) = resp.text().await {
+                            body.contains(model_name)
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                
+                telegram::send_model_status(model_name, ollama_running, model_available).await;
+            }
+            "/modelhelp" => {
+                telegram::send_model_help().await;
+            }
             _ => {}
         }
     }
